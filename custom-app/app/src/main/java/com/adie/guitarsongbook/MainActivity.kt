@@ -4,10 +4,12 @@ import android.Manifest
 import android.content.ClipboardManager
 import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import android.media.*
+import android.net.Uri
 import android.os.Bundle
 import android.view.Window
 import androidx.activity.ComponentActivity
@@ -46,7 +48,11 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
+import org.json.JSONObject
 import java.io.ByteArrayInputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
 import java.util.zip.GZIPInputStream
 import kotlin.math.*
 
@@ -65,7 +71,7 @@ private enum class AppTab(val label: String) {
 }
 
 private enum class StudioSub(val label: String) {
-    CHORDS("Chords"), PLAYLISTS("Setlists"), PRACTICE("Practice"), IMPORT("Import Pack"), SETTINGS("Settings")
+    CHORDS("Chords"), PLAYLISTS("Setlists"), PRACTICE("Practice"), IMPORT("Smart Import"), SETTINGS("Settings")
 }
 
 private enum class ThemeSkin(val label: String) {
@@ -77,6 +83,10 @@ private data class SongEntry(
     val language: String, val key: String, val bpm: Int, val difficulty: String,
     val capo: Int, val strum: String, val lyrics: String, val attribution: String,
     val rating: Int, val plays: Int
+)
+
+private data class OnlineSearchResult(
+    val title: String, val artist: String, val genre: String, val plainLyrics: String
 )
 
 private data class ChordShape(
@@ -122,9 +132,7 @@ private object MusicTheory {
         }
         val lines = raw.lines()
         val out = mutableListOf<String>()
-        var key = "G"
-        var gotKey = false
-        var i = 0
+        var key = "G"; var gotKey = false; var i = 0
         while (i < lines.size) {
             val cur = lines[i]
             val nxt = if (i + 1 < lines.size) lines[i + 1] else ""
@@ -136,11 +144,9 @@ private object MusicTheory {
                     sb.insert(m.range.first, "[${m.value}]")
                 }
                 if (!gotKey) cur.trim().split(Regex("\\s+")).firstOrNull()?.let { if (chordRx.matches(it)) { key = it; gotKey = true } }
-                out.add(sb.toString())
-                i += 2
+                out.add(sb.toString()); i += 2
             } else if (isChordLine(cur)) {
-                out.add(cur.trim().split(Regex("\\s+")).joinToString(" ") { "[$it]" })
-                i++
+                out.add(cur.trim().split(Regex("\\s+")).joinToString(" ") { "[$it]" }); i++
             } else {
                 out.add(cur); i++
             }
@@ -295,17 +301,13 @@ private class SongbookDbHelper(context: Context) : SQLiteOpenHelper(context, "ad
                 }
             }
             db.setTransactionSuccessful()
-        } finally {
-            db.endTransaction()
-        }
+        } finally { db.endTransaction() }
     }
 
     fun getAllSongs(): List<SongEntry> {
         val list = mutableListOf<SongEntry>()
         readableDatabase.rawQuery("SELECT id, title, artist, genre, language, song_key, bpm, difficulty, capo, strum, lyrics, attribution, rating, plays FROM songs ORDER BY title ASC", null).use { c ->
-            while (c.moveToNext()) {
-                list.add(SongEntry(c.getLong(0), c.getString(1), c.getString(2), c.getString(3), c.getString(4), c.getString(5), c.getInt(6), c.getString(7), c.getInt(8), c.getString(9), c.getString(10), c.getString(11), c.getInt(12), c.getInt(13)))
-            }
+            while (c.moveToNext()) list.add(SongEntry(c.getLong(0), c.getString(1), c.getString(2), c.getString(3), c.getString(4), c.getString(5), c.getInt(6), c.getString(7), c.getInt(8), c.getString(9), c.getString(10), c.getString(11), c.getInt(12), c.getInt(13)))
         }
         return list
     }
@@ -321,45 +323,31 @@ private class SongbookDbHelper(context: Context) : SQLiteOpenHelper(context, "ad
         var added = 0
         writableDatabase.beginTransaction()
         try {
-            items.forEach { s ->
-                if (s.title.isNotBlank() && s.lyrics.isNotBlank()) {
-                    insertSong(s)
-                    added++
-                }
-            }
+            items.forEach { s -> if (s.title.isNotBlank() && s.lyrics.isNotBlank()) { insertSong(s); added++ } }
             writableDatabase.setTransactionSuccessful()
-        } finally {
-            writableDatabase.endTransaction()
-        }
+        } finally { writableDatabase.endTransaction() }
         return added
     }
 
-    fun setRating(id: Long, stars: Int) {
-        writableDatabase.update("songs", ContentValues().apply { put("rating", stars.coerceIn(1, 5)) }, "id=?", arrayOf(id.toString()))
-    }
-
+    fun setRating(id: Long, stars: Int) { writableDatabase.update("songs", ContentValues().apply { put("rating", stars.coerceIn(1, 5)) }, "id=?", arrayOf(id.toString())) }
     fun recordPlayed(id: Long) {
         writableDatabase.execSQL("UPDATE songs SET plays = plays + 1 WHERE id = ?", arrayOf(id))
         writableDatabase.insertWithOnConflict("history", null, ContentValues().apply { put("song_id", id); put("played_at", System.currentTimeMillis()) }, SQLiteDatabase.CONFLICT_REPLACE)
     }
-
     fun getFavIds(): Set<Long> {
         val s = mutableSetOf<Long>()
         readableDatabase.rawQuery("SELECT song_id FROM favorites", null).use { c -> while (c.moveToNext()) s.add(c.getLong(0)) }
         return s
     }
-
     fun toggleFav(id: Long) {
         if (getFavIds().contains(id)) writableDatabase.delete("favorites", "song_id=?", arrayOf(id.toString()))
         else writableDatabase.insert("favorites", null, ContentValues().apply { put("song_id", id) })
     }
-
     fun getRecentIds(): List<Long> {
         val ids = mutableListOf<Long>()
         readableDatabase.rawQuery("SELECT song_id FROM history ORDER BY played_at DESC LIMIT 12", null).use { c -> while (c.moveToNext()) ids.add(c.getLong(0)) }
         return ids
     }
-
     fun getPlaylists(): List<PlaylistInfo> {
         val out = mutableListOf<PlaylistInfo>()
         readableDatabase.rawQuery("SELECT id, name FROM playlists ORDER BY id DESC", null).use { c ->
@@ -371,7 +359,6 @@ private class SongbookDbHelper(context: Context) : SQLiteOpenHelper(context, "ad
         }
         return out
     }
-
     fun createPlaylist(name: String) { writableDatabase.insert("playlists", null, ContentValues().apply { put("name", name.ifBlank { "My Setlist" }) }) }
     fun deletePlaylist(id: Long) { writableDatabase.delete("playlist_items", "playlist_id=?", arrayOf(id.toString())); writableDatabase.delete("playlists", "id=?", arrayOf(id.toString())) }
     fun addToPlaylist(pid: Long, sid: Long) { writableDatabase.insertWithOnConflict("playlist_items", null, ContentValues().apply { put("playlist_id", pid); put("song_id", sid) }, SQLiteDatabase.CONFLICT_IGNORE) }
@@ -385,7 +372,6 @@ private object AudioSynth {
         for (i in 0 until n) pcm[i] = (sin(2 * PI * f * i / sr) * exp(-i / (n * 0.25)) * 24000).toInt().toShort()
         playPcm(pcm, sr)
     }
-
     fun playChord(freqs: List<Double>) {
         if (freqs.isEmpty()) return
         val sr = 22050; val n = (sr * 0.8).toInt(); val pcm = ShortArray(n)
@@ -399,7 +385,6 @@ private object AudioSynth {
         }
         playPcm(pcm, sr)
     }
-
     private fun playPcm(pcm: ShortArray, sr: Int) {
         Thread {
             runCatching {
@@ -412,6 +397,43 @@ private object AudioSynth {
             }
         }.start()
     }
+}
+
+private suspend fun searchOnlineCatalogAndLyrics(query: String): List<OnlineSearchResult> = withContext(Dispatchers.IO) {
+    val results = mutableListOf<OnlineSearchResult>()
+    val enc = URLEncoder.encode(query.trim(), "UTF-8")
+    runCatching {
+        val conn = (URL("https://lrclib.net/api/search?q=$enc").openConnection() as HttpURLConnection).apply {
+            setRequestProperty("User-Agent", "AdieGuitarSongbook/1.0")
+            connectTimeout = 8000; readTimeout = 8000
+        }
+        if (conn.responseCode == 200) {
+            val arr = JSONArray(conn.inputStream.bufferedReader().readText())
+            for (i in 0 until minOf(arr.length(), 10)) {
+                val o = arr.getJSONObject(i)
+                val plain = o.optString("plainLyrics", "")
+                if (plain.isNotBlank()) results.add(OnlineSearchResult(o.optString("trackName"), o.optString("artistName"), o.optString("albumName", "LRCLIB"), plain))
+            }
+        }
+    }
+    if (results.size < 8) {
+        runCatching {
+            val conn = (URL("https://itunes.apple.com/search?term=$enc&media=music&entity=song&limit=10").openConnection() as HttpURLConnection).apply {
+                connectTimeout = 8000; readTimeout = 8000
+            }
+            if (conn.responseCode == 200) {
+                val arr = JSONObject(conn.inputStream.bufferedReader().readText()).optJSONArray("results") ?: JSONArray()
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    val t = o.optString("trackName"); val a = o.optString("artistName")
+                    if (results.none { it.title.equals(t, true) && it.artist.equals(a, true) }) {
+                        results.add(OnlineSearchResult(t, a, o.optString("primaryGenreName", "Pop"), ""))
+                    }
+                }
+            }
+        }
+    }
+    results
 }
 
 @Composable
@@ -431,10 +453,15 @@ private fun GuitarSongbookRoot() {
     var chordPopup by remember { mutableStateOf<ChordShape?>(null) }
     var leftHanded by remember { mutableStateOf(false) }
     var selectedArtistFilter by remember { mutableStateOf("") }
+    var importTitle by remember { mutableStateOf("") }
+    var importArtist by remember { mutableStateOf("") }
+    var importBody by remember { mutableStateOf("") }
 
-    fun refresh() {
-        songs = db.getAllSongs(); favIds = db.getFavIds(); recentIds = db.getRecentIds(); playlists = db.getPlaylists()
-        activeSong?.let { cur -> activeSong = songs.firstOrNull { it.id == cur.id } }
+    fun refresh(): List<SongEntry> {
+        val fresh = db.getAllSongs()
+        songs = fresh; favIds = db.getFavIds(); recentIds = db.getRecentIds(); playlists = db.getPlaylists()
+        activeSong?.let { cur -> activeSong = fresh.firstOrNull { it.id == cur.id } }
+        return fresh
     }
 
     val scheme = when (skin) {
@@ -468,25 +495,33 @@ private fun GuitarSongbookRoot() {
                                 songs = songs, favIds = favIds, artistFilter = selectedArtistFilter,
                                 onClearArtist = { selectedArtistFilter = "" },
                                 onOpenSong = { s -> db.recordPlayed(s.id); refresh(); activeSong = s },
-                                onToggleFav = { db.toggleFav(it); refresh() }
+                                onToggleFav = { db.toggleFav(it); refresh() },
+                                onSaveOnlineSong = { online ->
+                                    val newId = db.insertSong(SongEntry(0, online.title, online.artist, online.genre, "Online", "G", 92, "Intermediate", 0, "D-DU-UDU", online.plainLyrics.ifBlank { "[Verse]\n[G]Add chords or paste via Studio -> Smart Import" }, "Saved Offline (LRCLIB/iTunes)", 4, 0))
+                                    val fresh = refresh()
+                                    activeSong = fresh.firstOrNull { it.id == newId }
+                                },
+                                onOpenSmartPaste = { t, a, b ->
+                                    importTitle = t; importArtist = a; importBody = b
+                                    studioSub = StudioSub.IMPORT; tab = AppTab.STUDIO
+                                }
                             )
-                            AppTab.ARTISTS -> ArtistsAZScreen(songs = songs) { artist ->
-                                selectedArtistFilter = artist
-                                tab = AppTab.SONGS
-                            }
+                            AppTab.ARTISTS -> ArtistsAZScreen(songs = songs) { artist -> selectedArtistFilter = artist; tab = AppTab.SONGS }
                             AppTab.TOOLS -> ToolsScreen()
                             AppTab.STUDIO -> StudioMoreScreen(
                                 sub = studioSub, onSub = { studioSub = it },
+                                prefillTitle = importTitle, prefillArtist = importArtist, prefillBody = importBody,
                                 songs = songs, playlists = playlists, skin = skin, leftHanded = leftHanded,
                                 onSkin = { skin = it }, onToggleLeft = { leftHanded = !leftHanded },
-                                onCreatePl = { db.createPlaylist(it); refresh() },
-                                onDeletePl = { db.deletePlaylist(it); refresh() },
+                                onCreatePl = { db.createPlaylist(it); refresh() }, onDeletePl = { db.deletePlaylist(it); refresh() },
                                 onRemoveFromPl = { p, s -> db.removeFromPlaylist(p, s); refresh() },
                                 onOpenSong = { s -> db.recordPlayed(s.id); refresh(); activeSong = s },
                                 onImportSingle = { entry ->
                                     scope.launch {
                                         val id = withContext(Dispatchers.IO) { db.insertSong(entry) }
-                                        refresh(); activeSong = songs.firstOrNull { it.id == id }
+                                        val fresh = refresh()
+                                        importTitle = ""; importArtist = ""; importBody = ""
+                                        activeSong = fresh.firstOrNull { it.id == id }
                                     }
                                 },
                                 onImportBulk = { list -> db.importPackBatch(list).also { refresh() } }
@@ -499,11 +534,7 @@ private fun GuitarSongbookRoot() {
                             AppTab.entries.forEach { t ->
                                 val sel = tab == t
                                 val tint = if (sel) MaterialTheme.colorScheme.primary else Color(0xFF7C8599)
-                                Column(
-                                    modifier = Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).clickable { tab = t }.padding(vertical = 5.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
+                                Column(modifier = Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).clickable { tab = t }.padding(vertical = 5.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     StudioIcon(t.ordinal, tint, 18)
                                     Text(t.label, fontSize = 10.sp, fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium, color = tint)
                                 }
@@ -583,16 +614,16 @@ private fun HomeScreen(
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("OFFLINE GUITAR STUDIO", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFFF59E0B), letterSpacing = 1.2.sp)
+                        Text("ACOUSTIC STUDIO", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFFF59E0B), letterSpacing = 1.2.sp)
                         Surface(color = Color(0xFF0A2A1B), shape = RoundedCornerShape(50), border = BorderStroke(1.dp, Color(0xFF10B981).copy(alpha = 0.4f))) {
-                            Text("${songs.size} Songs • 0 MB Data", fontSize = 10.sp, color = Color(0xFF34D399), modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
+                            Text("${songs.size} Offline + 1M Search", fontSize = 10.sp, color = Color(0xFF34D399), modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
                         }
                     }
-                    Text("Play Anywhere Offline", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                    Text("Zero internet required. Browse by Artist A–Z, search chords, tune with mic, or import compressed song packs.", fontSize = 12.sp, color = Color(0xFFCBD5E1))
+                    Text("Play, Search & Tune", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    Text("Instant offline songbook + Artists A–Z + Search 1M+ songs online via LRCLIB & iTunes.", fontSize = 12.sp, color = Color(0xFFCBD5E1))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
                         Button(onClick = { onGoTab(AppTab.SONGS) }, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF59E0B), contentColor = Color.Black)) {
-                            Text("All Songs", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text("Search 1M+ Songs", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
                         OutlinedButton(onClick = { onGoTab(AppTab.ARTISTS) }, border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.6f))) {
                             Text("Artists A–Z", fontSize = 12.sp, color = Color(0xFFFBBF24))
@@ -603,13 +634,13 @@ private fun HomeScreen(
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                AccentTile("Chord Library", "${MusicTheory.chords.size} Shapes", Color(0xFF38BDF8), 4, Modifier.weight(1f)) { onGoStudio(StudioSub.CHORDS) }
-                AccentTile("Mic Tuner & BPM", "100% Offline", Color(0xFF10B981), 3, Modifier.weight(1f)) { onGoTab(AppTab.TOOLS) }
+                AccentTile("Chord Library", "${MusicTheory.chords.size} Fretboards", Color(0xFF38BDF8), 4, Modifier.weight(1f)) { onGoStudio(StudioSub.CHORDS) }
+                AccentTile("Mic Tuner & BPM", "Offline Pitch", Color(0xFF10B981), 3, Modifier.weight(1f)) { onGoTab(AppTab.TOOLS) }
             }
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                AccentTile("Import Song Pack", ".json.gz / .txt", Color(0xFFA78BFA), 1, Modifier.weight(1f)) { onGoStudio(StudioSub.IMPORT) }
+                AccentTile("Smart Import", ".json.gz / Paste", Color(0xFFA78BFA), 1, Modifier.weight(1f)) { onGoStudio(StudioSub.IMPORT) }
                 AccentTile("Setlists & Practice", "Loops & Themes", Color(0xFFF472B6), 2, Modifier.weight(1f)) { onGoStudio(StudioSub.PLAYLISTS) }
             }
         }
@@ -636,11 +667,17 @@ private fun AccentTile(title: String, sub: String, accent: Color, iconKind: Int,
 @Composable
 private fun SongsScreen(
     songs: List<SongEntry>, favIds: Set<Long>, artistFilter: String, onClearArtist: () -> Unit,
-    onOpenSong: (SongEntry) -> Unit, onToggleFav: (Long) -> Unit
+    onOpenSong: (SongEntry) -> Unit, onToggleFav: (Long) -> Unit,
+    onSaveOnlineSong: (OnlineSearchResult) -> Unit,
+    onOpenSmartPaste: (String, String, String) -> Unit
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var query by remember { mutableStateOf("") }
     var filterTab by remember { mutableStateOf("All") }
     var sortBy by remember { mutableStateOf("Title") }
+    var onlineBusy by remember { mutableStateOf(false) }
+    var onlineResults by remember { mutableStateOf(listOf<OnlineSearchResult>()) }
 
     val filtered = songs.filter { s ->
         val q = query.trim()
@@ -665,19 +702,48 @@ private fun SongsScreen(
     }
 
     Column(modifier = Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedTextField(query, { query = it }, label = { Text("Search offline (${songs.size} songs)...") }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
-        if (artistFilter.isNotEmpty()) {
-            FilterChip(selected = true, onClick = onClearArtist, label = { Text("Artist: $artistFilter  ✕", fontSize = 11.sp) })
-        }
+        OutlinedTextField(query, { query = it }, label = { Text("Search offline or 1M+ songs online...") }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
+        if (artistFilter.isNotEmpty()) FilterChip(true, onClearArtist, { Text("Artist: $artistFilter  ✕", fontSize = 11.sp) })
         Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf("All", "Favs", "Filipino", "English", "Worship", "Practice").forEach { f ->
-                FilterChip(filterTab == f, { filterTab = f }, { Text(f, fontSize = 11.sp) })
-            }
-            listOf("Title", "Rating", "Most Played", "BPM").forEach { s ->
-                FilterChip(sortBy == s, { sortBy = s }, { Text("Sort:$s", fontSize = 11.sp) })
+            listOf("All", "Favs", "Filipino", "English", "Worship", "Practice").forEach { f -> FilterChip(filterTab == f, { filterTab = f }, { Text(f, fontSize = 11.sp) }) }
+            listOf("Title", "Rating", "Most Played", "BPM").forEach { s -> FilterChip(sortBy == s, { sortBy = s }, { Text("Sort:$s", fontSize = 11.sp) }) }
+        }
+        if (query.trim().length >= 2) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = {
+                        onlineBusy = true
+                        scope.launch { onlineResults = searchOnlineCatalogAndLyrics(query.trim()); onlineBusy = false }
+                    },
+                    enabled = !onlineBusy,
+                    modifier = Modifier.weight(1f)
+                ) { Text(if (onlineBusy) "Searching..." else "Search 1M+ Online", fontSize = 11.sp) }
+                OutlinedButton(
+                    onClick = {
+                        val enc = URLEncoder.encode("${query.trim()} guitar chords", "UTF-8")
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=$enc")))
+                    },
+                    modifier = Modifier.weight(1f)
+                ) { Text("Find Chords Web", fontSize = 11.sp) }
             }
         }
         LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (onlineResults.isNotEmpty()) {
+                item { Text("ONLINE RESULTS (${onlineResults.size})", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF38BDF8)) }
+                items(onlineResults) { res ->
+                    Surface(color = Color(0xFF141A29), border = BorderStroke(1.dp, Color(0xFF38BDF8).copy(alpha = 0.4f)), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("${res.title} — ${res.artist}", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color.White)
+                            Text(if (res.plainLyrics.isNotBlank()) "Lyrics ready (${res.plainLyrics.lines().size} lines) • Tap Save Offline" else "Metadata found (${res.genre}) • Copy chords & Add Chords", fontSize = 11.sp, color = Color(0xFF94A3B8))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button({ onSaveOnlineSong(res) }, modifier = Modifier.weight(1f)) { Text("Save Offline", fontSize = 11.sp) }
+                                OutlinedButton({ onOpenSmartPaste(res.title, res.artist, res.plainLyrics) }, modifier = Modifier.weight(1f)) { Text("Add Chords", fontSize = 11.sp) }
+                            }
+                        }
+                    }
+                }
+            }
+            item { Text("OFFLINE LIBRARY (${filtered.size})", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary) }
             items(filtered, key = { it.id }) { s -> SongRowCard(s, favIds.contains(s.id), { onOpenSong(s) }, { onToggleFav(s.id) }) }
         }
     }
@@ -697,12 +763,7 @@ private fun ArtistsAZScreen(songs: List<SongEntry>, onPickArtist: (String) -> Un
         }
         LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(shown, key = { it.key }) { (artist, list) ->
-                Surface(
-                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable { onPickArtist(artist) },
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)),
-                    shape = RoundedCornerShape(14.dp)
-                ) {
+                Surface(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable { onPickArtist(artist) }, color = MaterialTheme.colorScheme.surface, border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)), shape = RoundedCornerShape(14.dp)) {
                     Row(modifier = Modifier.padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Text(artist, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                         Surface(color = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f), shape = RoundedCornerShape(50)) {
@@ -735,11 +796,7 @@ private fun SongPlayerScreen(
     }
 
     DisposableEffect(Unit) { view.keepScreenOn = true; onDispose { view.keepScreenOn = false } }
-    LaunchedEffect(autoScroll) {
-        while (autoScroll && isActive) {
-            scroll.scrollTo((scroll.value + 2).coerceAtMost(scroll.maxValue)); delay(45)
-        }
-    }
+    LaunchedEffect(autoScroll) { while (autoScroll && isActive) { scroll.scrollTo((scroll.value + 2).coerceAtMost(scroll.maxValue)); delay(45) } }
 
     val semi = transpose - capo
     Box(modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
@@ -764,38 +821,26 @@ private fun SongPlayerScreen(
                 }
                 Row(modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("Rate:", fontSize = 11.sp, color = Color(0xFF94A3B8))
-                    for (st in 1..5) {
-                        Text(if (st <= song.rating) "★" else "☆", fontSize = 16.sp, color = Color(0xFFF59E0B), modifier = Modifier.clickable { onRate(st) }.padding(horizontal = 2.dp))
-                    }
+                    for (st in 1..5) Text(if (st <= song.rating) "★" else "☆", fontSize = 16.sp, color = Color(0xFFF59E0B), modifier = Modifier.clickable { onRate(st) }.padding(horizontal = 2.dp))
                     Spacer(Modifier.width(8.dp))
                     Text("${song.strum} • ${song.bpm} BPM", fontSize = 11.sp, color = Color(0xFF94A3B8), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             } else {
-                Row(modifier = Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.End) {
-                    TextButton(onClick = { fullScreen = false }) { Text("Exit Full") }
-                }
+                Row(modifier = Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.End) { TextButton({ fullScreen = false }) { Text("Exit Full") } }
             }
             Column(modifier = Modifier.weight(1f).verticalScroll(scroll).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 song.lyrics.lines().forEach { line ->
                     if (line.startsWith("[") && line.endsWith("]") && !line.drop(1).dropLast(1).contains("]")) {
                         Text(line, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
-                    } else {
-                        ChordLyricLine(line, semi, fontSize, onChordTap)
-                    }
+                    } else ChordLyricLine(line, semi, fontSize, onChordTap)
                 }
                 Spacer(Modifier.height(64.dp))
             }
         }
-
-        FloatingActionButton(
-            onClick = { autoScroll = !autoScroll },
-            containerColor = if (autoScroll) Color(0xFF10B981) else MaterialTheme.colorScheme.primary,
-            modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp)
-        ) {
+        FloatingActionButton(onClick = { autoScroll = !autoScroll }, containerColor = if (autoScroll) Color(0xFF10B981) else MaterialTheme.colorScheme.primary, modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp)) {
             Text(if (autoScroll) "PAUSE" else "SCROLL", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.Black, modifier = Modifier.padding(horizontal = 10.dp))
         }
     }
-
     if (showPl) {
         AlertDialog(onDismissRequest = { showPl = false }, confirmButton = { TextButton({ showPl = false }) { Text("Close") } }, title = { Text("Add to Setlist") }, text = {
             Column { playlists.forEach { pl -> TextButton({ onAddToPlaylist(pl.id); showPl = false }) { Text("${pl.name} (${pl.songIds.size})") } } }
@@ -843,9 +888,7 @@ private fun FretboardDiagram(chord: ChordShape, leftHanded: Boolean) {
     val base = if (minF > 3) minF else 1
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         if (base > 1) Text("Fret $base", fontSize = 11.sp, color = Color(0xFFF59E0B))
-        Row(modifier = Modifier.width(190.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-            frets.forEach { f -> Text(if (f < 0) "X" else if (f == 0) "O" else " ", fontSize = 11.sp, fontFamily = FontFamily.Monospace) }
-        }
+        Row(modifier = Modifier.width(190.dp), horizontalArrangement = Arrangement.SpaceBetween) { frets.forEach { f -> Text(if (f < 0) "X" else if (f == 0) "O" else " ", fontSize = 11.sp, fontFamily = FontFamily.Monospace) } }
         Canvas(modifier = Modifier.width(190.dp).height(130.dp)) {
             val dx = size.width / 5f; val dy = size.height / 4f
             for (s in 0..5) drawLine(Color.Gray, Offset(s * dx, 0f), Offset(s * dx, size.height), 2.5f)
@@ -855,9 +898,7 @@ private fun FretboardDiagram(chord: ChordShape, leftHanded: Boolean) {
                 if (f > 0 && rel in 1..4) drawCircle(Color(0xFFF59E0B), 12f, Offset(s * dx, (rel - 0.5f) * dy))
             }
         }
-        Row(modifier = Modifier.width(190.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-            fingers.forEach { fg -> Text(if (fg > 0) "$fg" else "-", fontSize = 11.sp, color = Color(0xFF94A3B8)) }
-        }
+        Row(modifier = Modifier.width(190.dp), horizontalArrangement = Arrangement.SpaceBetween) { fingers.forEach { fg -> Text(if (fg > 0) "$fg" else "-", fontSize = 11.sp, color = Color(0xFF94A3B8)) } }
     }
 }
 
@@ -882,8 +923,7 @@ private fun ToolsScreen() {
     LaunchedEffect(running, micOk, preset) {
         if (!running || !micOk) return@LaunchedEffect
         withContext(Dispatchers.IO) {
-            val sr = 44100
-            val mb = AudioRecord.getMinBufferSize(sr, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT).coerceAtLeast(8192)
+            val sr = 44100; val mb = AudioRecord.getMinBufferSize(sr, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT).coerceAtLeast(8192)
             val rec = runCatching { @Suppress("MissingPermission") AudioRecord(MediaRecorder.AudioSource.MIC, sr, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, mb) }.getOrNull() ?: return@withContext
             val buf = ShortArray(4096)
             try {
@@ -903,26 +943,15 @@ private fun ToolsScreen() {
         }
     }
 
-    var bpm by remember { mutableIntStateOf(100) }
-    var metro by remember { mutableStateOf(false) }
-    var beats by remember { mutableIntStateOf(4) }
-    var beatNow by remember { mutableIntStateOf(0) }
-    var tapMs by remember { mutableLongStateOf(0L) }
-    LaunchedEffect(metro, bpm, beats) {
-        var b = 0
-        while (metro && isActive) {
-            beatNow = (b % beats) + 1; AudioSynth.playClick(beatNow == 1); b++; delay(60000L / bpm.coerceIn(40, 220))
-        }
-    }
+    var bpm by remember { mutableIntStateOf(100) }; var metro by remember { mutableStateOf(false) }; var beats by remember { mutableIntStateOf(4) }; var beatNow by remember { mutableIntStateOf(0) }; var tapMs by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(metro, bpm, beats) { var b = 0; while (metro && isActive) { beatNow = (b % beats) + 1; AudioSynth.playClick(beatNow == 1); b++; delay(60000L / bpm.coerceIn(40, 220)) } }
 
     LazyColumn(modifier = Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             Surface(color = MaterialTheme.colorScheme.surface, border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)), shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("OFFLINE MIC GUITAR TUNER", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        tunings.keys.forEach { k -> FilterChip(preset == k, { preset = k }, { Text(k, fontSize = 11.sp) }) }
-                    }
+                    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) { tunings.keys.forEach { k -> FilterChip(preset == k, { preset = k }, { Text(k, fontSize = 11.sp) }) } }
                     val inTune = hz > 0 && abs(cents) < 6.0
                     Canvas(modifier = Modifier.size(150.dp, 85.dp)) {
                         drawArc(Color(0xFF232A3B), 180f, 180f, false, style = Stroke(14f))
@@ -942,13 +971,9 @@ private fun ToolsScreen() {
             Surface(color = MaterialTheme.colorScheme.surface, border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.25f)), shape = RoundedCornerShape(18.dp), modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("OFFLINE METRONOME ($bpm BPM • $beats/4)", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.secondary)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        for (i in 1..beats) Box(modifier = Modifier.size(22.dp).clip(CircleShape).background(if (metro && beatNow == i) Color(0xFF10B981) else Color(0xFF252D3D)))
-                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { for (i in 1..beats) Box(modifier = Modifier.size(22.dp).clip(CircleShape).background(if (metro && beatNow == i) Color(0xFF10B981) else Color(0xFF252D3D))) }
                     Slider(bpm.toFloat(), { bpm = it.toInt() }, valueRange = 40f..220f)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(2, 3, 4, 6).forEach { s -> FilterChip(beats == s, { beats = s }, { Text("$s/4") }) }
-                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { listOf(2, 3, 4, 6).forEach { s -> FilterChip(beats == s, { beats = s }, { Text("$s/4") }) } }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button({ metro = !metro }, modifier = Modifier.weight(1f)) { Text(if (metro) "Stop" else "Start") }
                         OutlinedButton({
@@ -971,10 +996,7 @@ private fun estimatePitchHz(samples: ShortArray, len: Int, sr: Int): Double {
     var bestL = -1; var bestC = 0.0
     for (lag in minL..maxL) {
         var num = 0.0; var den = 0.0
-        for (i in 0 until (len - lag) step 2) {
-            val a = samples[i].toDouble(); val b = samples[i + lag].toDouble()
-            num += a * b; den += a * a + b * b
-        }
+        for (i in 0 until (len - lag) step 2) { val a = samples[i].toDouble(); val b = samples[i + lag].toDouble(); num += a * b; den += a * a + b * b }
         val c = if (den > 0) (2.0 * num) / den else 0.0
         if (c > bestC) { bestC = c; bestL = lag }
     }
@@ -984,6 +1006,7 @@ private fun estimatePitchHz(samples: ShortArray, len: Int, sr: Int): Double {
 @Composable
 private fun StudioMoreScreen(
     sub: StudioSub, onSub: (StudioSub) -> Unit,
+    prefillTitle: String, prefillArtist: String, prefillBody: String,
     songs: List<SongEntry>, playlists: List<PlaylistInfo>, skin: ThemeSkin, leftHanded: Boolean,
     onSkin: (ThemeSkin) -> Unit, onToggleLeft: () -> Unit,
     onCreatePl: (String) -> Unit, onDeletePl: (Long) -> Unit,
@@ -997,8 +1020,7 @@ private fun StudioMoreScreen(
         }
         when (sub) {
             StudioSub.CHORDS -> {
-                var cat by remember { mutableStateOf("All") }
-                var sel by remember { mutableStateOf(MusicTheory.chords.first()) }
+                var cat by remember { mutableStateOf("All") }; var sel by remember { mutableStateOf(MusicTheory.chords.first()) }
                 val cats = listOf("All", "Major", "Minor", "7th", "Maj7", "m7", "Sus/Add", "Slash", "Dim/Aug", "Power", "Barre")
                 val list = MusicTheory.chords.filter { cat == "All" || it.cat == cat }
                 Surface(color = MaterialTheme.colorScheme.surface, border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)), shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
@@ -1008,36 +1030,21 @@ private fun StudioMoreScreen(
                         Button(onClick = { AudioSynth.playChord(MusicTheory.freqs(sel.frets)) }) { Text("Play Chord") }
                     }
                 }
-                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    cats.forEach { c -> FilterChip(cat == c, { cat = c }, { Text(c, fontSize = 11.sp) }) }
-                }
+                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) { cats.forEach { c -> FilterChip(cat == c, { cat = c }, { Text(c, fontSize = 11.sp) }) } }
                 LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(list.chunked(4)) { row ->
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            row.forEach { ch -> OutlinedButton(onClick = { sel = ch }, modifier = Modifier.weight(1f)) { Text(ch.name, fontSize = 12.sp, maxLines = 1) } }
-                        }
-                    }
+                    items(list.chunked(4)) { row -> Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) { row.forEach { ch -> OutlinedButton({ sel = ch }, modifier = Modifier.weight(1f)) { Text(ch.name, fontSize = 12.sp, maxLines = 1) } } } }
                 }
             }
             StudioSub.PLAYLISTS -> {
                 var name by remember { mutableStateOf("") }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(name, { name = it }, label = { Text("New Setlist") }, modifier = Modifier.weight(1f))
-                    Button({ onCreatePl(name); name = "" }) { Text("Create") }
-                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { OutlinedTextField(name, { name = it }, label = { Text("New Setlist") }, modifier = Modifier.weight(1f)); Button({ onCreatePl(name); name = "" }) { Text("Create") } }
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(playlists, key = { it.id }) { pl ->
                         Surface(color = MaterialTheme.colorScheme.surface, border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
                             Column(modifier = Modifier.padding(12.dp)) {
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text("${pl.name} (${pl.songIds.size})", fontWeight = FontWeight.Bold)
-                                    TextButton({ onDeletePl(pl.id) }) { Text("Delete") }
-                                }
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text("${pl.name} (${pl.songIds.size})", fontWeight = FontWeight.Bold); TextButton({ onDeletePl(pl.id) }) { Text("Delete") } }
                                 pl.songIds.mapNotNull { id -> songs.firstOrNull { it.id == id } }.forEach { s ->
-                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                        Text(s.title, modifier = Modifier.clickable { onOpenSong(s) })
-                                        Text("Remove", color = Color(0xFFEF4444), modifier = Modifier.clickable { onRemoveFromPl(pl.id, s.id) })
-                                    }
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) { Text(s.title, modifier = Modifier.clickable { onOpenSong(s) }); Text("Remove", color = Color(0xFFEF4444), modifier = Modifier.clickable { onRemoveFromPl(pl.id, s.id) }) }
                                 }
                             }
                         }
@@ -1052,46 +1059,36 @@ private fun StudioMoreScreen(
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("STRUMMING & CHORD TRAINER", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            pat.forEachIndexed { idx, p ->
-                                Surface(color = if (run && step == idx) Color(0xFFF59E0B) else Color(0xFF1E2433), shape = RoundedCornerShape(8.dp)) {
-                                    Text(if (p == "D") "↓D" else if (p == "U") "↑U" else "•", modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp), fontWeight = FontWeight.Bold, color = Color.White)
-                                }
-                            }
+                            pat.forEachIndexed { idx, p -> Surface(color = if (run && step == idx) Color(0xFFF59E0B) else Color(0xFF1E2433), shape = RoundedCornerShape(8.dp)) { Text(if (p == "D") "↓D" else if (p == "U") "↑U" else "•", modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp), fontWeight = FontWeight.Bold, color = Color.White) } }
                         }
-                        Text("Session Timer: ${sec}s", fontFamily = FontFamily.Monospace)
+                        Text("Timer: ${sec}s", fontFamily = FontFamily.Monospace)
                         Button({ run = !run }) { Text(if (run) "Pause" else "Start Loop") }
                     }
                 }
             }
             StudioSub.IMPORT -> {
-                var title by remember { mutableStateOf("") }; var artist by remember { mutableStateOf("") }
-                var body by remember { mutableStateOf("G        D        Em      C\nPaste any chords & lyrics here") }
+                var title by remember(prefillTitle) { mutableStateOf(prefillTitle) }
+                var artist by remember(prefillArtist) { mutableStateOf(prefillArtist) }
+                var body by remember(prefillBody) { mutableStateOf(prefillBody.ifBlank { "G        D        Em      C\nPaste any chords & lyrics here" }) }
                 var packStatus by remember { mutableStateOf("") }
-
                 val packPick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
                     if (uri != null) runCatching {
-                        val rawBytes = context.contentResolver.openInputStream(uri)?.readBytes() ?: return@runCatching
-                        val text = if (rawBytes.size >= 2 && rawBytes[0] == 0x1f.toByte() && rawBytes[1] == 0x8b.toByte()) {
-                            GZIPInputStream(ByteArrayInputStream(rawBytes)).bufferedReader().readText()
-                        } else {
-                            String(rawBytes, Charsets.UTF_8)
-                        }
+                        val raw = context.contentResolver.openInputStream(uri)?.readBytes() ?: return@runCatching
+                        val text = if (raw.size >= 2 && raw[0] == 0x1f.toByte() && raw[1] == 0x8b.toByte()) GZIPInputStream(ByteArrayInputStream(raw)).bufferedReader().readText() else String(raw, Charsets.UTF_8)
                         if (text.trimStart().startsWith("[")) {
                             val arr = JSONArray(text)
                             val batch = (0 until arr.length()).map { i ->
                                 val o = arr.getJSONObject(i)
                                 SongEntry(0, o.optString("title"), o.optString("artist", "Pack"), o.optString("genre", "Pack"), o.optString("language", "Pack"), o.optString("key", "G"), o.optInt("bpm", 96), o.optString("difficulty", "Beginner"), o.optInt("capo", 0), o.optString("strum", "D-DU-UDU"), o.optString("lyrics"), "Imported Pack", 4, 0)
                             }
-                            val added = onImportBulk(batch)
-                            packStatus = "Imported $added songs offline!"
+                            packStatus = "Imported ${onImportBulk(batch)} songs offline!"
                         } else {
                             body = text
                             if (title.isBlank()) title = uri.lastPathSegment?.substringAfterLast("/")?.substringBeforeLast(".") ?: "Imported"
-                            packStatus = "Loaded text file into editor."
+                            packStatus = "Loaded file into editor."
                         }
                     }.onFailure { packStatus = "Import failed: ${it.message}" }
                 }
-
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     item {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1120,13 +1117,9 @@ private fun StudioMoreScreen(
                 Surface(color = MaterialTheme.colorScheme.surface, border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)), shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("THEME SKIN", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            ThemeSkin.entries.forEach { sk -> FilterChip(skin == sk, { onSkin(sk) }, { Text(sk.label, fontSize = 11.sp) }) }
-                        }
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text("Left-Handed Fretboard"); Switch(leftHanded, { onToggleLeft() })
-                        }
-                        Text("Offline Mode: 100% Local SQLite • Zero Internet Required", fontSize = 12.sp, color = Color(0xFF10B981))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { ThemeSkin.entries.forEach { sk -> FilterChip(skin == sk, { onSkin(sk) }, { Text(sk.label, fontSize = 11.sp) }) } }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) { Text("Left-Handed Fretboard"); Switch(leftHanded, { onToggleLeft() }) }
+                        Text("Offline-First • Online Search Optional (LRCLIB + iTunes)", fontSize = 12.sp, color = Color(0xFF10B981))
                     }
                 }
             }
@@ -1136,12 +1129,7 @@ private fun StudioMoreScreen(
 
 @Composable
 private fun SongRowCard(song: SongEntry, isFav: Boolean, onOpen: () -> Unit, onToggleFav: () -> Unit) {
-    Surface(
-        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable { onOpen() },
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)),
-        shape = RoundedCornerShape(16.dp)
-    ) {
+    Surface(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable { onOpen() }, color = MaterialTheme.colorScheme.surface, border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)), shape = RoundedCornerShape(16.dp)) {
         Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Box(modifier = Modifier.size(42.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
                 Text(song.key, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary, fontFamily = FontFamily.Monospace)
