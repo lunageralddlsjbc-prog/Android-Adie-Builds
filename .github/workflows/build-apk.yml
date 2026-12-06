@@ -1,0 +1,85 @@
+name: Adie App Build & Direct APK Release
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+    inputs:
+      build_type:
+        description: 'APK Build Variant (debug or release)'
+        required: true
+        default: 'debug'
+        type: choice
+        options:
+          - debug
+          - release
+      target_project:
+        description: 'Target Project'
+        required: true
+        default: 'custom-app'
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Android SDK & NDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0 ndk;27.0.12077973 cmake;3.22.1'
+
+      - name: Setup Gradle 8.11.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+
+      - name: Build & Verify Custom App APK
+        if: ${{ hashFiles('custom-app/settings.gradle.kts') != '' }}
+        run: |
+          VARIANT="${{ github.event.inputs.build_type || 'debug' }}"
+          if [ "$VARIANT" = "release" ] && [ -n "${{ secrets.KEYSTORE_BASE64 }}" ]; then
+            echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > custom-app/app/release.keystore
+            gradle -p custom-app assembleRelease --no-daemon --stacktrace \
+              -Pandroid.injected.signing.store.file="$(pwd)/custom-app/app/release.keystore" \
+              -Pandroid.injected.signing.store.password="${{ secrets.KEYSTORE_PASSWORD }}" \
+              -Pandroid.injected.signing.key.alias="${{ secrets.KEY_ALIAS }}" \
+              -Pandroid.injected.signing.key.password="${{ secrets.KEY_PASSWORD }}"
+          else
+            gradle -p custom-app assembleDebug --no-daemon --stacktrace
+          fi
+          SDK_DIR="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          APK_PATH=$(find custom-app/app/build/outputs/apk -name "*.apk" | head -n 1)
+          APKSIGNER=$(find "$SDK_DIR/build-tools" -name apksigner | head -n 1)
+          "$APKSIGNER" verify --verbose "$APK_PATH"
+          mkdir -p dist
+          cp "$APK_PATH" dist/Custom-App.apk
+
+      - name: Upload Artifact for Android Adie App
+        if: ${{ hashFiles('custom-app/settings.gradle.kts') != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: custom-app-verified-apk
+          path: dist/Custom-App.apk
+          if-no-files-found: error
+
+      - name: Publish Direct .APK to GitHub Releases
+        if: ${{ hashFiles('custom-app/settings.gradle.kts') != '' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="build-${{ github.run_number }}"
+          gh release create "$TAG" dist/Custom-App.apk \
+            --title "Adie Build #${{ github.run_number }}" \
+            --notes "Compiled and signature-verified APK from Android Adie."
