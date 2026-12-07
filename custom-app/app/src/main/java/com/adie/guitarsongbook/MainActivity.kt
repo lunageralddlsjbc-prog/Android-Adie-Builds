@@ -105,6 +105,41 @@ private object MusicTheory {
     private val openMidi = listOf(40, 45, 50, 55, 59, 64)
     private val chordRx = Regex("^[A-G](#|b)?(m|maj|min|dim|aug|sus|add)?[0-9]*(/[A-G](#|b)?)?$")
 
+    val playableProgressions = listOf(
+        Triple("Pop / OPM (G-D-Em-C)", "G", listOf("G", "D", "Em", "C")),
+        Triple("Ballad (C-G/B-Am7-Fmaj7)", "C", listOf("C", "G/B", "Am7", "Fmaj7")),
+        Triple("Worship (D-A-Bm-G)", "D", listOf("D", "A", "Bm", "G")),
+        Triple("Minor (Am-F-C-G)", "Am", listOf("Am", "F", "C", "G"))
+    )
+
+    fun applyPlayableChords(plainText: String, progIdx: Int): Pair<String, String> {
+        val (_, key, chords) = playableProgressions.getOrElse(progIdx) { playableProgressions[0] }
+        val cleanText = plainText.replace(Regex("\\[[^\\]]*\\]"), "")
+        var cPos = 0
+        val out = cleanText.lines().map { raw ->
+            val line = raw.trim()
+            if (line.isBlank()) {
+                ""
+            } else if (line.startsWith("(") && line.endsWith(")")) {
+                "[${line.drop(1).dropLast(1)}]"
+            } else {
+                val c1 = chords[cPos % chords.size]
+                val c2 = chords[(cPos + 1) % chords.size]
+                cPos += 2
+                val words = line.split(Regex("\\s+"))
+                if (words.size <= 3) {
+                    "[$c1]$line"
+                } else {
+                    val mid = words.size / 2
+                    val firstHalf = words.take(mid).joinToString(" ")
+                    val secondHalf = words.drop(mid).joinToString(" ")
+                    "[$c1]$firstHalf [$c2]$secondHalf"
+                }
+            }
+        }.joinToString("\n")
+        return out to key
+    }
+
     fun transposeChord(chord: String, semi: Int): String {
         if (semi == 0) return chord
         val p = chord.split("/", limit = 2)
@@ -245,20 +280,12 @@ private class SongbookDbHelper(context: Context) : SQLiteOpenHelper(context, "ad
             "Si Felimon~Visayan Folk~OPM / Folk~Filipino~G~110~Beginner~0~D-DU-UDU~[Verse]\\n[G]Si Felimon, si Felimon, namasol sa kadagatan\\nNakakuha, nakakuha sang isda nga tam[D7]bakan\\nGibaligya, gibaligya sa merkado nga guba\\nAng halin pulos kura, igo lang sa [G]panuba~Public Domain",
             "Manang Biday~Ilocano Folk~OPM / Folk~Filipino~C~102~Beginner~0~3/4 Strum~[Verse]\\n[C]Manang Biday, ilukat mo [G7]man\\nTa bintana ikalumbabam\\nTa kitaem toy kinayawan\\nAy matayakon no dinak ka[C]asian~Public Domain",
             "Lupang Hinirang~Julian Felipe~Classic~Filipino~G~100~Intermediate~0~4/4 March~[Verse]\\n[G]Bayang magiliw, perlas ng silanga[D7]nan\\nAlab ng puso, sa dibdib mo'y bu[G]hay\\n[G]Lupang hinirang, duyan ka ng magi[C]ting\\nSa manlulupig, [G]di ka [D7]pasisi[G]il~Public Domain",
-            "Chit Chirit Chit~Filipino Folk~OPM / Folk~Filipino~C~116~Beginner~0~D-DU-UDU~[Verse]\\n[C]Chit chirit chit alibangbang, sa[G7]laginto salagubang\\nAng babae sa lansangan, kung gu[C]miri'y parang tandang~Public Domain",
             "Amazing Grace~John Newton~Worship~English~G~72~Beginner~0~3/4 D-DU~[Verse 1]\\nA[G]mazing [G7]grace how [C]sweet the [G]sound\\nThat [G]saved a wretch like [D7]me\\nI [G]once was [G7]lost but [C]now am [G]found\\nWas [G]blind but [D7]now I [G]see~Public Domain",
             "Be Thou My Vision~Irish Traditional~Worship~English~D~82~Beginner~0~3/4 Strum~[Verse]\\n[D]Be Thou my Vision, O [G]Lord of my [D]heart\\n[A]Naught be all else to me, [G]save that Thou [A]art\\n[G]Thou my best [D]thought, by [Bm]day or by [G]night\\n[D]Waking or [G]sleeping, Thy [A]presence my [D]light~Public Domain",
             "What a Friend We Have in Jesus~Joseph Scriven~Worship~English~D~78~Beginner~3~D-DU-UDU~[Verse]\\n[D]What a friend we have in Jesus\\n[G]All our sins and griefs to [D]bear\\nWhat a privilege to carry\\n[A7]Everything to God in [D]prayer~Public Domain",
             "Holy Holy Holy~Reginald Heber~Worship~English~D~86~Beginner~0~4/4 Steady~[Verse]\\n[D]Holy, [Bm]holy, [A]holy! [D]Lord God Al[G]migh[D]ty!\\n[D]Early in the [A]morning our [E7]song shall rise to [A]Thee\\n[D]Holy, [Bm]holy, [A]holy! [D]Merciful and [G]migh[D]ty\\n[Bm]God in three [G]Persons, [A7]blessed Trini[D]ty~Public Domain",
-            "Come Thou Fount~Robert Robinson~Worship~English~D~88~Beginner~0~3/4 Strum~[Verse]\\n[D]Come, Thou Fount of [A]every blessing\\n[G]Tune my heart to [A]sing Thy [D]grace\\n[D]Streams of mercy, [A]never ceasing\\n[G]Call for songs of [A]loudest [D]praise~Public Domain",
-            "Blessed Assurance~Fanny Crosby~Worship~English~D~84~Beginner~0~3/4 Waltz~[Verse]\\n[D]Blessed assurance, [G]Jesus is [D]mine\\nO what a foretaste of [E7]glory di[A]vine\\n[D]Heir of salvation, [G]purchase of [D]God\\nBorn of His Spirit, [A7]washed in His [D]blood~Public Domain",
             "It Is Well With My Soul~Horatio Spafford~Worship~English~C~74~Beginner~0~D-DU-UDU~[Verse]\\nWhen [C]peace like a river at[G]tendeth my [C]way\\nWhen [Am]sorrows like [D7]sea billows [G]roll\\nWhat[C]ever my [F]lot, Thou hast [D7]taught me to [G]say\\nIt is [C]well, it is [F]well [G]with my [C]soul~Public Domain",
-            "Joyful Joyful We Adore Thee~Henry van Dyke~Worship~English~G~104~Beginner~0~D-DU-UDU~[Verse]\\n[G]Joyful, joyful, [D]we adore Thee\\n[G]God of glory, [D]Lord of [G]love\\n[G]Hearts unfold like [D]flowers before Thee\\n[G]Opening to the [D]sun a[G]bove~Public Domain",
             "Silent Night~Franz Gruber~Worship~English~C~68~Beginner~0~6/8 Arpeggio~[Verse]\\n[C]Silent night, holy night\\n[G7]All is calm, [C]all is bright\\n[F]Round yon Virgin [C]Mother and Child\\n[F]Holy Infant so [C]tender and mild\\n[G7]Sleep in heavenly [C]peace~Public Domain",
-            "Swing Low Sweet Chariot~Spiritual~Worship~English~D~88~Beginner~0~D-DU-UDU~[Chorus]\\n[D]Swing low, sweet [G]chari[D]ot\\nComing for to carry me [A7]home\\n[D]Swing low, sweet [G]chari[D]ot\\nComing for to [A7]carry me [D]home~Public Domain",
-            "Nearer My God to Thee~Sarah Adams~Worship~English~G~72~Beginner~0~Slow 4/4~[Verse]\\n[G]Nearer, my [C]God, to [G]Thee, [D7]nearer to [G]Thee\\n[G]E'en though it [C]be a [G]cross [D7]that raiseth [G]me~Public Domain",
-            "Rock of Ages~Augustus Toplady~Worship~English~G~76~Beginner~0~3/4 Strum~[Verse]\\n[G]Rock of Ages, [C]cleft for [G]me\\nLet me [D7]hide my[G]self in Thee~Public Domain",
-            "Nothing But the Blood~Robert Lowry~Worship~English~G~94~Beginner~0~D-DU-UDU~[Verse]\\n[G]What can wash a[Em]way my sin?\\n[C]Nothing but the [D7]blood of [G]Jesus~Public Domain",
             "House of the Rising Sun~Traditional Folk~Folk / Rock~English~Am~78~Intermediate~0~6/8 Arpeggio~[Verse]\\nThere [Am]is a [C]house in [D]New Or[F]leans\\nThey [Am]call the [C]Rising [E7]Sun\\nAnd it's [Am]been the [C]ruin of [D]many a poor [F]boy\\nAnd [Am]God I [E7]know I'm [Am]one~Public Domain",
             "Scarborough Fair~Traditional English~Folk~English~Am~84~Intermediate~0~3/4 Picking~[Verse]\\n[Am]Are you going to [G]Scarborough [Am]Fair\\n[C]Parsley, [Am]sage, rose[D]mary and [Am]thyme\\nRe[Am]member [C]me to [D]one who lives [Am]there\\nFor [Am]once she [G]was a true love of [Am]mine~Public Domain",
             "Wayfaring Stranger~American Folk~Country / Folk~English~Am~76~Beginner~0~D-DU-UDU~[Verse]\\nI am a [Am]poor wayfaring stranger\\nTraveling [Dm]through this world of [Am]woe\\nYet there's no [Am]sickness, toil nor danger\\nIn that [E7]bright world to which I [Am]go~Public Domain",
@@ -266,23 +293,11 @@ private class SongbookDbHelper(context: Context) : SQLiteOpenHelper(context, "ad
             "Auld Lang Syne~Robert Burns~Classic / Folk~English~G~90~Beginner~0~D-DU-UDU~[Verse]\\nShould [G]auld acquaintance [D7]be forgot\\nAnd [Em]never brought to [C]mind\\nShould [G]auld acquaintance [D7]be forgot\\nAnd [C]days of [D7]auld lang [G]syne~Public Domain",
             "Danny Boy~Frederic Weatherly~Classic / Folk~English~C~68~Beginner~0~D-DU-UDU~[Verse]\\nOh Danny [C]boy, the pipes, the pipes are [F]calling\\nFrom glen to [C]glen, and down the mountain [G7]side\\nThe summer's [C]gone, and all the roses [F]falling\\nIt's you, it's [C]you must [G7]go and I must [C]bide~Public Domain",
             "Red River Valley~Western Folk~Country~English~G~94~Beginner~0~D-DU-UDU~[Verse]\\nFrom this [G]valley they say you are going\\nWe will miss your bright eyes and sweet [D7]smile\\nFor they [G]say you are taking the [C]sunshine\\nThat has [G]brightened our [D7]pathway a[G]while~Public Domain",
-            "Home on the Range~Brewster Higley~Country~English~G~90~Beginner~0~3/4 Waltz~[Verse]\\nOh [G]give me a home where the [C]buffalo roam\\nWhere the [G]deer and the antelope [D7]play\\nWhere [G]seldom is heard a dis[C]couraging word\\nAnd the [G]skies are not [D7]cloudy all [G]day~Public Domain",
-            "Oh Susanna~Stephen Foster~Country / Folk~English~G~116~Beginner~0~D-DU-UDU~[Chorus]\\n[C]Oh, Su[G]sanna, oh [D7]don't you cry for me\\nFor I [G]come from Alabama with my [D7]banjo on my [G]knee~Public Domain",
             "Whiskey in the Jar~Irish Traditional~Folk / Rock~English~G~118~Beginner~0~D-DU-UDU~[Chorus]\\nMusha [D]ring dum a doo dum a da\\n[G]Whack fol the daddy-o\\n[C]Whack fol the daddy-o\\nThere's [G]whiskey [D]in the [G]jar~Public Domain",
-            "The Wild Rover~Irish Traditional~Folk~English~G~112~Beginner~0~3/4 Clap Strum~[Chorus]\\nAnd it's [D]no, nay, never\\n[G]No nay never no [C]more\\nWill I [G]play the wild [C]rover\\nNo [D]never no [G]more~Public Domain",
-            "Shenandoah~American Folk~Folk~English~C~70~Beginner~0~Slow Strum~[Verse]\\nOh [C]Shenan[Am]doah, I [F]long to [C]see you\\nA[F]way, you [G7]rolling [C]river~Public Domain",
-            "Down in the Valley~American Folk~Country~English~G~86~Beginner~0~3/4 Waltz~[Verse]\\n[G]Down in the valley, the valley so [D7]low\\nHang your head over, hear the wind [G]blow~Public Domain",
-            "Midnight Special~Traditional Blues~Rock / Blues~English~D~114~Beginner~0~Shuffle~[Chorus]\\nLet the [G]Midnight Special shine her [D]light on me\\nLet the [A7]Midnight Special shine her ever-lovin' light on [D]me~Public Domain",
             "You Are My Sunshine (Trad.)~Folk Standard~Country / Folk~English~G~112~Beginner~0~D-DU-UDU~[Chorus]\\nYou are my [G]sunshine, my only sunshine\\nYou make me [C]happy when skies are [G]gray\\nYou'll never [C]know dear, how much I [G]love you\\nPlease don't take my [D7]sunshine a[G]way~Traditional",
-            "Banks of the Ohio~American Folk~Country / Folk~English~G~96~Beginner~0~D-DU-UDU~[Chorus]\\nI asked my [G]love to take a [D7]walk\\nJust to walk a little [G]way\\nAnd as we [G7]walked alongside the [C]stream\\nOh, what [G]words did [D7]she then [G]say~Public Domain",
-            "Aura Lee~George Poulton~Classic / Folk~English~G~78~Beginner~0~Slow Strum~[Verse]\\n[G]As the blackbird [A7]in the spring\\n[D7]Neath the willow [G]tree\\n[G]Sat and piped I [A7]heard him sing\\n[D7]Singing Aura [G]Lee~Public Domain",
-            "Loch Lomond~Scottish Traditional~Folk~English~G~98~Beginner~0~D-DU-UDU~[Chorus]\\nOh [G]ye'll tak the [Em]high road and [C]I'll tak the [D7]low road\\nAnd [G]I'll be in [Em]Scotland a[C]fore [D7]ye~Public Domain",
-            "Molly Malone~Irish Traditional~Folk~English~G~100~Beginner~0~3/4 Waltz~[Verse]\\nIn [G]Dublin's fair [Em]city, where the [C]girls are so [D7]pretty\\nI [G]first set my [Em]eyes on sweet [Am]Molly Ma[D7]lone~Public Domain",
             "12-Bar Blues in E~Guitar Etude~Practice~Instrumental~E~100~Beginner~0~Shuffle~[Pattern]\\n[E7] | [E7] | [E7] | [E7]\\n[A7] | [A7] | [E7] | [E7]\\n[B7] | [A7] | [E7] | [B7]~Original Etude",
             "Pop Anthem I-V-vi-IV~Guitar Etude~Practice~Instrumental~G~98~Beginner~0~D-DU-UDU~[Loop]\\n[G] | [D] | [Em] | [C]\\n[G] | [D] | [Em] | [Cadd9]~Original Etude",
-            "OPM Acoustic Ballad~Guitar Etude~Practice~Filipino~C~82~Beginner~0~D-DU-UDU~[Verse]\\n[C] | [G/B] | [Am7] | [Fmaj7]\\n[Chorus]\\n[Fmaj7] | [G] | [Em7] | [Am7]\\n[Dm7] | [G7] | [C] | [C]~Original Etude",
-            "Jazz Turnaround ii-V-I~Guitar Etude~Practice~Instrumental~C~108~Intermediate~0~Swing~[Loop]\\n[Dm7] | [G7] | [Cmaj7] | [Am7]\\n[Dm7] | [G7] | [Cmaj7] | [A7]~Original Etude",
-            "Canon Fingerpick Loop~Guitar Etude~Practice~Instrumental~C~76~Intermediate~0~Arpeggio~[Loop]\\n[C] | [G] | [Am] | [Em]\\n[F] | [C] | [F] | [G7]~Original Etude"
+            "OPM Acoustic Ballad~Guitar Etude~Practice~Filipino~C~82~Beginner~0~D-DU-UDU~[Verse]\\n[C] | [G/B] | [Am7] | [Fmaj7]\\n[Chorus]\\n[Fmaj7] | [G] | [Em7] | [Am7]\\n[Dm7] | [G7] | [C] | [C]~Original Etude"
         )
         db.beginTransaction()
         try {
@@ -318,6 +333,12 @@ private class SongbookDbHelper(context: Context) : SQLiteOpenHelper(context, "ad
         put("strum", s.strum); put("lyrics", s.lyrics); put("attribution", s.attribution)
         put("rating", s.rating); put("plays", s.plays)
     })
+
+    fun updateSongChords(id: Long, key: String, lyrics: String, attribution: String) {
+        writableDatabase.update("songs", ContentValues().apply {
+            put("song_key", key); put("lyrics", lyrics); put("attribution", attribution)
+        }, "id=?", arrayOf(id.toString()))
+    }
 
     fun importPackBatch(items: List<SongEntry>): Int {
         var added = 0
@@ -478,6 +499,10 @@ private fun GuitarSongbookRoot() {
                     onBack = { activeSong = null },
                     onToggleFav = { db.toggleFav(activeSong!!.id); refresh() },
                     onRate = { stars -> db.setRating(activeSong!!.id, stars); refresh() },
+                    onUpdateChords = { newKey, newLyrics, attr ->
+                        db.updateSongChords(activeSong!!.id, newKey, newLyrics, attr)
+                        refresh()
+                    },
                     onChordTap = { chordPopup = MusicTheory.findChord(it) },
                     onAddToPlaylist = { pid -> db.addToPlaylist(pid, activeSong!!.id); refresh() }
                 )
@@ -496,8 +521,13 @@ private fun GuitarSongbookRoot() {
                                 onClearArtist = { selectedArtistFilter = "" },
                                 onOpenSong = { s -> db.recordPlayed(s.id); refresh(); activeSong = s },
                                 onToggleFav = { db.toggleFav(it); refresh() },
-                                onSaveOnlineSong = { online ->
-                                    val newId = db.insertSong(SongEntry(0, online.title, online.artist, online.genre, "Online", "G", 92, "Intermediate", 0, "D-DU-UDU", online.plainLyrics.ifBlank { "[Verse]\n[G]Add chords or paste via Studio -> Smart Import" }, "Saved Offline (LRCLIB/iTunes)", 4, 0))
+                                onSaveOnlineSong = { online, autoChords ->
+                                    val (lyricsWithChords, key) = if (online.plainLyrics.isNotBlank() && autoChords) {
+                                        MusicTheory.applyPlayableChords(online.plainLyrics, 0)
+                                    } else {
+                                        online.plainLyrics.ifBlank { "[Verse]\n[G]Tap Web Chords above to copy real tabs, then Paste Chords!" } to "G"
+                                    }
+                                    val newId = db.insertSong(SongEntry(0, online.title, online.artist, online.genre, "Online", key, 92, "Intermediate", 0, "D-DU-UDU", lyricsWithChords, if (autoChords) "LRCLIB + Playable Chords (Editable)" else "LRCLIB Lyrics", 4, 0))
                                     val fresh = refresh()
                                     activeSong = fresh.firstOrNull { it.id == newId }
                                 },
@@ -620,7 +650,7 @@ private fun HomeScreen(
                         }
                     }
                     Text("Play, Search & Tune", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                    Text("Instant offline songbook + Artists A–Z + Search 1M+ songs online via LRCLIB & iTunes.", fontSize = 12.sp, color = Color(0xFFCBD5E1))
+                    Text("Offline songbook + Artists A–Z + 1M+ online lyrics with playable chords & web chord paste.", fontSize = 12.sp, color = Color(0xFFCBD5E1))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
                         Button(onClick = { onGoTab(AppTab.SONGS) }, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF59E0B), contentColor = Color.Black)) {
                             Text("Search 1M+ Songs", fontSize = 12.sp, fontWeight = FontWeight.Bold)
@@ -668,7 +698,7 @@ private fun AccentTile(title: String, sub: String, accent: Color, iconKind: Int,
 private fun SongsScreen(
     songs: List<SongEntry>, favIds: Set<Long>, artistFilter: String, onClearArtist: () -> Unit,
     onOpenSong: (SongEntry) -> Unit, onToggleFav: (Long) -> Unit,
-    onSaveOnlineSong: (OnlineSearchResult) -> Unit,
+    onSaveOnlineSong: (OnlineSearchResult, Boolean) -> Unit,
     onOpenSmartPaste: (String, String, String) -> Unit
 ) {
     val context = LocalContext.current
@@ -677,6 +707,7 @@ private fun SongsScreen(
     var filterTab by remember { mutableStateOf("All") }
     var sortBy by remember { mutableStateOf("Title") }
     var onlineBusy by remember { mutableStateOf(false) }
+    var autoChordsOnSave by remember { mutableStateOf(true) }
     var onlineResults by remember { mutableStateOf(listOf<OnlineSearchResult>()) }
 
     val filtered = songs.filter { s ->
@@ -709,7 +740,7 @@ private fun SongsScreen(
             listOf("Title", "Rating", "Most Played", "BPM").forEach { s -> FilterChip(sortBy == s, { sortBy = s }, { Text("Sort:$s", fontSize = 11.sp) }) }
         }
         if (query.trim().length >= 2) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Button(
                     onClick = {
                         onlineBusy = true
@@ -726,6 +757,9 @@ private fun SongsScreen(
                     modifier = Modifier.weight(1f)
                 ) { Text("Find Chords Web", fontSize = 11.sp) }
             }
+            if (onlineResults.isNotEmpty()) {
+                FilterChip(autoChordsOnSave, { autoChordsOnSave = !autoChordsOnSave }, { Text(if (autoChordsOnSave) "Auto-Add Playable Chords: ON" else "Auto-Add Playable Chords: OFF", fontSize = 11.sp) })
+            }
         }
         LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (onlineResults.isNotEmpty()) {
@@ -734,10 +768,10 @@ private fun SongsScreen(
                     Surface(color = Color(0xFF141A29), border = BorderStroke(1.dp, Color(0xFF38BDF8).copy(alpha = 0.4f)), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text("${res.title} — ${res.artist}", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color.White)
-                            Text(if (res.plainLyrics.isNotBlank()) "Lyrics ready (${res.plainLyrics.lines().size} lines) • Tap Save Offline" else "Metadata found (${res.genre}) • Copy chords & Add Chords", fontSize = 11.sp, color = Color(0xFF94A3B8))
+                            Text(if (res.plainLyrics.isNotBlank()) "Lyrics found (${res.plainLyrics.lines().size} lines) • Ready with Playable Chords" else "Catalog match (${res.genre}) • Tap Web Chords to copy", fontSize = 11.sp, color = Color(0xFF94A3B8))
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button({ onSaveOnlineSong(res) }, modifier = Modifier.weight(1f)) { Text("Save Offline", fontSize = 11.sp) }
-                                OutlinedButton({ onOpenSmartPaste(res.title, res.artist, res.plainLyrics) }, modifier = Modifier.weight(1f)) { Text("Add Chords", fontSize = 11.sp) }
+                                Button({ onSaveOnlineSong(res, autoChordsOnSave) }, modifier = Modifier.weight(1f)) { Text("Save + Chords", fontSize = 11.sp) }
+                                OutlinedButton({ onOpenSmartPaste(res.title, res.artist, res.plainLyrics) }, modifier = Modifier.weight(1f)) { Text("Paste Exact", fontSize = 11.sp) }
                             }
                         }
                     }
@@ -780,6 +814,7 @@ private fun ArtistsAZScreen(songs: List<SongEntry>, onPickArtist: (String) -> Un
 private fun SongPlayerScreen(
     song: SongEntry, isFav: Boolean, playlists: List<PlaylistInfo>,
     onBack: () -> Unit, onToggleFav: () -> Unit, onRate: (Int) -> Unit,
+    onUpdateChords: (String, String, String) -> Unit,
     onChordTap: (String) -> Unit, onAddToPlaylist: (Long) -> Unit
 ) {
     val context = LocalContext.current
@@ -790,6 +825,7 @@ private fun SongPlayerScreen(
     var autoScroll by remember { mutableStateOf(false) }
     var fullScreen by remember { mutableStateOf(false) }
     var showPl by remember { mutableStateOf(false) }
+    var showAutoChordMenu by remember { mutableStateOf(false) }
     val scroll = rememberScrollState()
     val audioPick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) runCatching { MediaPlayer().apply { setDataSource(context, uri); prepare(); start() } }
@@ -814,16 +850,39 @@ private fun SongPlayerScreen(
                     FilterChip(false, { transpose-- }, { Text("Key -1") })
                     FilterChip(false, { transpose++ }, { Text("Key +1") })
                     FilterChip(capo > 0, { capo = (capo + 1) % 10 }, { Text("Capo $capo") })
+                    FilterChip(showAutoChordMenu, { showAutoChordMenu = !showAutoChordMenu }, { Text("Chords+") })
+                    FilterChip(false, {
+                        val enc = URLEncoder.encode("${song.title} ${song.artist} guitar chords", "UTF-8")
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=$enc")))
+                    }, { Text("Web Chords") })
+                    FilterChip(false, {
+                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        val clip = cm.primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
+                        if (clip.isNotBlank()) {
+                            val (aligned, k) = MusicTheory.convertOverLyricToChordPro(clip)
+                            onUpdateChords(k, aligned, "Pasted Real Chords")
+                        }
+                    }, { Text("Paste Chords") })
                     FilterChip(false, { fontSize = if (fontSize >= 22f) 14f else fontSize + 2f }, { Text("Size ${fontSize.toInt()}") })
                     FilterChip(false, { showPl = true }, { Text("+Setlist") })
                     FilterChip(false, { audioPick.launch(arrayOf("audio/*")) }, { Text("Audio") })
                     FilterChip(false, { fullScreen = true }, { Text("Full") })
                 }
+                if (showAutoChordMenu) {
+                    Row(modifier = Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        MusicTheory.playableProgressions.forEachIndexed { idx, (label, _, _) ->
+                            FilterChip(false, {
+                                val (newLyrics, newKey) = MusicTheory.applyPlayableChords(song.lyrics, idx)
+                                onUpdateChords(newKey, newLyrics, "Playable Arrangement: $label")
+                                showAutoChordMenu = false
+                            }, { Text(label, fontSize = 11.sp) })
+                        }
+                    }
+                }
                 Row(modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Rate:", fontSize = 11.sp, color = Color(0xFF94A3B8))
                     for (st in 1..5) Text(if (st <= song.rating) "★" else "☆", fontSize = 16.sp, color = Color(0xFFF59E0B), modifier = Modifier.clickable { onRate(st) }.padding(horizontal = 2.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("${song.strum} • ${song.bpm} BPM", fontSize = 11.sp, color = Color(0xFF94A3B8), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("${song.strum} • ${song.attribution}", fontSize = 10.sp, color = Color(0xFF94A3B8), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             } else {
                 Row(modifier = Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.End) { TextButton({ fullScreen = false }) { Text("Exit Full") } }
@@ -1119,7 +1178,7 @@ private fun StudioMoreScreen(
                         Text("THEME SKIN", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { ThemeSkin.entries.forEach { sk -> FilterChip(skin == sk, { onSkin(sk) }, { Text(sk.label, fontSize = 11.sp) }) } }
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) { Text("Left-Handed Fretboard"); Switch(leftHanded, { onToggleLeft() }) }
-                        Text("Offline-First • Online Search Optional (LRCLIB + iTunes)", fontSize = 12.sp, color = Color(0xFF10B981))
+                        Text("Offline-First • Playable Chord Arranger + LRCLIB/iTunes Search", fontSize = 12.sp, color = Color(0xFF10B981))
                     }
                 }
             }
