@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "PixelForgeStudio"
+rootProject.name = "GuitarSongBook"
 include(":app")
