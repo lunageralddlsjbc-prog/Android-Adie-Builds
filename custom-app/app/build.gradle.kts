@@ -5,11 +5,11 @@ plugins {
 }
 
 android {
-    namespace = "com.adie.guitarsongbook"
+    namespace = "com.adie.musicxbox"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.adie.guitarsongbook"
+        applicationId = "com.adie.musicxbox"
         minSdk = 26
         targetSdk = 35
         versionCode = 1
