@@ -5,11 +5,11 @@ plugins {
 }
 
 android {
-    namespace = "com.adie.musicxbox"
+    namespace = "com.adie.pixelforgestudio"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.adie.musicxbox"
+        applicationId = "com.adie.pixelforgestudio"
         minSdk = 26
         targetSdk = 35
         versionCode = 1
