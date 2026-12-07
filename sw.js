@@ -1,4 +1,4 @@
-const CACHE_NAME = 'guitarsongbook-v1';
+const CACHE_NAME = 'guitarsongbook-v2';
 const CORE_ASSETS = ['./', './index.html', './manifest.json', './icon.svg'];
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE_NAME).then((c) => c.addAll(CORE_ASSETS)));
@@ -9,13 +9,19 @@ self.addEventListener('activate', (e) => {
   self.clients.claim();
 });
 self.addEventListener('fetch', (e) => {
-  e.respondWith(
-    caches.match(e.request).then((c) => c || fetch(e.request).then((r) => {
-      if (r && r.status === 200 && e.request.method === 'GET') {
-        const copy = r.clone();
-        caches.open(CACHE_NAME).then((cache) => cache.put(e.request, copy));
-      }
-      return r;
-    }).catch(() => caches.match('./index.html')))
-  );
+  const url = new URL(e.request.url);
+  if (url.origin !== location.origin) return;
+  if (e.request.mode === 'navigate' || url.pathname.endsWith('.html') || url.pathname.endsWith('/')) {
+    e.respondWith(
+      fetch(e.request).then((r) => {
+        if (r && r.status === 200) {
+          const copy = r.clone();
+          caches.open(CACHE_NAME).then((c) => c.put(e.request, copy));
+        }
+        return r;
+      }).catch(() => caches.match('./index.html'))
+    );
+    return;
+  }
+  e.respondWith(caches.match(e.request).then((c) => c || fetch(e.request)));
 });
