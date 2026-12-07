@@ -25,11 +25,15 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -39,14 +43,18 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -57,6 +65,7 @@ import java.io.ByteArrayInputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.GZIPInputStream
 import kotlin.math.*
 
@@ -424,41 +433,98 @@ private object AudioSynth {
     }
 }
 
+private val onlineSearchCache = ConcurrentHashMap<String, List<OnlineSearchResult>>()
+
 private suspend fun searchOnlineCatalogAndLyrics(query: String): List<OnlineSearchResult> = withContext(Dispatchers.IO) {
-    val results = mutableListOf<OnlineSearchResult>()
-    val enc = URLEncoder.encode(query.trim(), "UTF-8")
-    runCatching {
-        val conn = (URL("https://lrclib.net/api/search?q=$enc").openConnection() as HttpURLConnection).apply {
-            setRequestProperty("User-Agent", "AdieGuitarSongbook/1.0")
-            connectTimeout = 8000; readTimeout = 8000
-        }
-        if (conn.responseCode == 200) {
-            val arr = JSONArray(conn.inputStream.bufferedReader().readText())
-            for (i in 0 until minOf(arr.length(), 10)) {
-                val o = arr.getJSONObject(i)
-                val plain = o.optString("plainLyrics", "")
-                if (plain.isNotBlank()) results.add(OnlineSearchResult(o.optString("trackName"), o.optString("artistName"), o.optString("albumName", "LRCLIB"), plain))
-            }
-        }
-    }
-    if (results.size < 8) {
-        runCatching {
-            val conn = (URL("https://itunes.apple.com/search?term=$enc&media=music&entity=song&limit=10").openConnection() as HttpURLConnection).apply {
-                connectTimeout = 8000; readTimeout = 8000
-            }
-            if (conn.responseCode == 200) {
-                val arr = JSONObject(conn.inputStream.bufferedReader().readText()).optJSONArray("results") ?: JSONArray()
-                for (i in 0 until arr.length()) {
-                    val o = arr.getJSONObject(i)
-                    val t = o.optString("trackName"); val a = o.optString("artistName")
-                    if (results.none { it.title.equals(t, true) && it.artist.equals(a, true) }) {
-                        results.add(OnlineSearchResult(t, a, o.optString("primaryGenreName", "Pop"), ""))
+    val cleanQuery = query.trim()
+    if (cleanQuery.length < 2) return@withContext emptyList()
+
+    val cacheKey = cleanQuery.lowercase()
+    onlineSearchCache[cacheKey]?.let { return@withContext it }
+
+    val enc = URLEncoder.encode(cleanQuery, "UTF-8")
+
+    val (lrcResults, itunesResults) = coroutineScope {
+        val lrcDeferred = async {
+            val list = mutableListOf<OnlineSearchResult>()
+            runCatching {
+                val conn = (URL("https://lrclib.net/api/search?q=$enc").openConnection() as HttpURLConnection).apply {
+                    setRequestProperty("User-Agent", "AdieGuitarSongbook/1.0")
+                    connectTimeout = 8000
+                    readTimeout = 8000
+                }
+                if (conn.responseCode == 200) {
+                    val arr = JSONArray(conn.inputStream.bufferedReader().readText())
+                    for (i in 0 until minOf(arr.length(), 25)) {
+                        val o = arr.getJSONObject(i)
+                        var plain = o.optString("plainLyrics", "").trim()
+                        if (plain.isBlank()) {
+                            val synced = o.optString("syncedLyrics", "")
+                            if (synced.isNotBlank()) {
+                                plain = synced.replace(Regex("\\[\\d{1,2}:\\d{2}(?:\\.\\d{1,3})?\\]\\s*"), "").trim()
+                            }
+                        }
+                        val track = o.optString("trackName", "").trim()
+                        val artist = o.optString("artistName", "").trim()
+                        if (track.isNotBlank() && plain.isNotBlank()) {
+                            list.add(OnlineSearchResult(track, artist, o.optString("albumName", "LRCLIB"), plain))
+                        }
                     }
                 }
             }
+            list
+        }
+
+        val itunesDeferred = async {
+            val list = mutableListOf<OnlineSearchResult>()
+            runCatching {
+                val conn = (URL("https://itunes.apple.com/search?term=$enc&media=music&entity=song&limit=15").openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 8000
+                    readTimeout = 8000
+                }
+                if (conn.responseCode == 200) {
+                    val arr = JSONObject(conn.inputStream.bufferedReader().readText()).optJSONArray("results") ?: JSONArray()
+                    for (i in 0 until arr.length()) {
+                        val o = arr.getJSONObject(i)
+                        val t = o.optString("trackName", "").trim()
+                        val a = o.optString("artistName", "").trim()
+                        if (t.isNotBlank()) {
+                            list.add(OnlineSearchResult(t, a, o.optString("primaryGenreName", "Pop"), ""))
+                        }
+                    }
+                }
+            }
+            list
+        }
+
+        lrcDeferred.await() to itunesDeferred.await()
+    }
+
+    val merged = mutableListOf<OnlineSearchResult>()
+    lrcResults.forEach { res ->
+        if (merged.none { it.title.equals(res.title, true) && it.artist.equals(res.artist, true) }) {
+            merged.add(res)
         }
     }
-    results
+    itunesResults.forEach { res ->
+        if (merged.none { it.title.equals(res.title, true) && it.artist.equals(res.artist, true) }) {
+            merged.add(res)
+        }
+    }
+
+    val sorted = merged.sortedByDescending { res ->
+        var score = 0
+        if (res.plainLyrics.isNotBlank()) score += 100
+        if (res.title.equals(cleanQuery, ignoreCase = true)) score += 50
+        else if (res.title.contains(cleanQuery, ignoreCase = true)) score += 25
+        else if (res.artist.contains(cleanQuery, ignoreCase = true)) score += 10
+        score
+    }.take(25)
+
+    if (sorted.isNotEmpty()) {
+        onlineSearchCache[cacheKey] = sorted
+    }
+    sorted
 }
 
 @Composable
@@ -478,6 +544,7 @@ private fun GuitarSongbookRoot() {
     var chordPopup by remember { mutableStateOf<ChordShape?>(null) }
     var leftHanded by remember { mutableStateOf(false) }
     var selectedArtistFilter by remember { mutableStateOf("") }
+    var focusSongsSearch by remember { mutableStateOf(false) }
     var importTitle by remember { mutableStateOf("") }
     var importArtist by remember { mutableStateOf("") }
     var importBody by remember { mutableStateOf("") }
@@ -517,23 +584,45 @@ private fun GuitarSongbookRoot() {
                             AppTab.HOME -> HomeScreen(
                                 songs = songs, favIds = favIds, recentIds = recentIds,
                                 onOpenSong = { s -> db.recordPlayed(s.id); refresh(); activeSong = s },
-                                onGoTab = { tab = it },
+                                onGoTab = { nextTab ->
+                                    if (nextTab == AppTab.SONGS) focusSongsSearch = true
+                                    tab = nextTab
+                                },
                                 onGoStudio = { sub -> studioSub = sub; tab = AppTab.STUDIO }
                             )
                             AppTab.SONGS -> SongsScreen(
                                 songs = songs, favIds = favIds, artistFilter = selectedArtistFilter,
+                                autoFocusSearch = focusSongsSearch,
+                                onAutoFocusConsumed = { focusSongsSearch = false },
                                 onClearArtist = { selectedArtistFilter = "" },
                                 onOpenSong = { s -> db.recordPlayed(s.id); refresh(); activeSong = s },
                                 onToggleFav = { db.toggleFav(it); refresh() },
                                 onSaveOnlineSong = { online, autoChords ->
-                                    val (lyricsWithChords, key) = if (online.plainLyrics.isNotBlank() && autoChords) {
-                                        MusicTheory.applyPlayableChords(online.plainLyrics, 0)
-                                    } else {
-                                        online.plainLyrics.ifBlank { "[Verse]\n[G]Tap Web Chords above to copy real tabs, then Paste Chords!" } to "G"
+                                    val existing = songs.firstOrNull {
+                                        it.title.equals(online.title, ignoreCase = true) &&
+                                        it.artist.equals(online.artist, ignoreCase = true)
                                     }
-                                    val newId = db.insertSong(SongEntry(0, online.title, online.artist, online.genre, "Online", key, 92, "Intermediate", 0, "D-DU-UDU", lyricsWithChords, if (autoChords) "LRCLIB + Playable Chords (Editable)" else "LRCLIB Lyrics", 4, 0))
-                                    val fresh = refresh()
-                                    activeSong = fresh.firstOrNull { it.id == newId }
+                                    if (existing != null) {
+                                        db.recordPlayed(existing.id)
+                                        refresh()
+                                        activeSong = existing
+                                    } else {
+                                        val (lyricsWithChords, key) = if (online.plainLyrics.isNotBlank() && autoChords) {
+                                            MusicTheory.applyPlayableChords(online.plainLyrics, 0)
+                                        } else {
+                                            online.plainLyrics.ifBlank { "[Verse]\n[G]Tap Web Chords above to copy real tabs, then Paste Chords!" } to "G"
+                                        }
+                                        val newId = db.insertSong(
+                                            SongEntry(
+                                                0, online.title, online.artist, online.genre, "Online", key, 92,
+                                                "Intermediate", 0, "D-DU-UDU", lyricsWithChords,
+                                                if (autoChords) "LRCLIB + Playable Chords (Editable)" else "LRCLIB Lyrics", 4, 0
+                                            )
+                                        )
+                                        db.recordPlayed(newId)
+                                        val fresh = refresh()
+                                        activeSong = fresh.firstOrNull { it.id == newId }
+                                    }
                                 },
                                 onOpenSmartPaste = { t, a, b ->
                                     importTitle = t; importArtist = a; importBody = b
@@ -601,7 +690,6 @@ private fun GuitarSongBookLogo(sizeDp: Int = 44) {
     Canvas(modifier = Modifier.size(sizeDp.dp)) {
         val w = size.width
         val h = size.height
-        // Outer warm obsidian badge
         drawRoundRect(
             color = Color(0xFF1A140B),
             cornerRadius = CornerRadius(w * 0.28f, w * 0.28f)
@@ -611,7 +699,6 @@ private fun GuitarSongBookLogo(sizeDp: Int = 44) {
             cornerRadius = CornerRadius(w * 0.28f, w * 0.28f),
             style = Stroke(width = w * 0.05f)
         )
-        // Acoustic Guitar Pick shape
         val pick = Path().apply {
             moveTo(w * 0.50f, h * 0.16f)
             cubicTo(w * 0.74f, h * 0.16f, w * 0.84f, h * 0.31f, w * 0.81f, h * 0.50f)
@@ -624,10 +711,8 @@ private fun GuitarSongBookLogo(sizeDp: Int = 44) {
             path = pick,
             brush = Brush.linearGradient(listOf(Color(0xFFFBBF24), Color(0xFFD97706)))
         )
-        // Sound hole
         drawCircle(color = Color(0xFF111520), radius = w * 0.145f, center = Offset(w * 0.50f, h * 0.48f))
         drawCircle(color = Color(0xFFFEF3C7), radius = w * 0.145f, center = Offset(w * 0.50f, h * 0.48f), style = Stroke(w * 0.025f))
-        // 4 Guitar strings
         val stringX = listOf(0.42f, 0.473f, 0.527f, 0.58f)
         stringX.forEach { sx ->
             drawLine(
@@ -637,7 +722,6 @@ private fun GuitarSongBookLogo(sizeDp: Int = 44) {
                 strokeWidth = w * 0.022f
             )
         }
-        // Bridge
         drawRoundRect(
             color = Color(0xFF111520),
             topLeft = Offset(w * 0.36f, h * 0.67f),
@@ -757,23 +841,57 @@ private fun AccentTile(title: String, sub: String, accent: Color, iconKind: Int,
 
 @Composable
 private fun SongsScreen(
-    songs: List<SongEntry>, favIds: Set<Long>, artistFilter: String, onClearArtist: () -> Unit,
+    songs: List<SongEntry>, favIds: Set<Long>, artistFilter: String,
+    autoFocusSearch: Boolean = false, onAutoFocusConsumed: () -> Unit = {},
+    onClearArtist: () -> Unit,
     onOpenSong: (SongEntry) -> Unit, onToggleFav: (Long) -> Unit,
     onSaveOnlineSong: (OnlineSearchResult, Boolean) -> Unit,
     onOpenSmartPaste: (String, String, String) -> Unit
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focusRequester = remember { FocusRequester() }
+
     var query by remember { mutableStateOf("") }
     var filterTab by remember { mutableStateOf("All") }
     var sortBy by remember { mutableStateOf("Title") }
     var onlineBusy by remember { mutableStateOf(false) }
     var autoChordsOnSave by remember { mutableStateOf(true) }
     var onlineResults by remember { mutableStateOf(listOf<OnlineSearchResult>()) }
+    var searchNonce by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(autoFocusSearch) {
+        if (autoFocusSearch) {
+            delay(100)
+            runCatching { focusRequester.requestFocus() }
+            onAutoFocusConsumed()
+        }
+    }
+
+    LaunchedEffect(query, searchNonce) {
+        val q = query.trim()
+        if (q.length < 2) {
+            onlineResults = emptyList()
+            onlineBusy = false
+            return@LaunchedEffect
+        }
+        val cached = onlineSearchCache[q.lowercase()]
+        if (cached != null && searchNonce == 0) {
+            onlineResults = cached
+            onlineBusy = false
+            return@LaunchedEffect
+        }
+        if (searchNonce == 0) delay(350)
+        onlineBusy = true
+        onlineResults = searchOnlineCatalogAndLyrics(q)
+        onlineBusy = false
+    }
 
     val filtered = songs.filter { s ->
         val q = query.trim()
-        val mq = q.isEmpty() || s.title.contains(q, true) || s.artist.contains(q, true) || s.lyrics.contains(q, true) || s.key.equals(q, true) || s.genre.contains(q, true)
+        val words = q.lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        val hay = "${s.title} ${s.artist} ${s.genre} ${s.lyrics}".lowercase()
+        val mq = q.isEmpty() || s.key.equals(q, true) || words.all { hay.contains(it) }
         val ma = artistFilter.isEmpty() || s.artist.equals(artistFilter, true)
         val mt = when (filterTab) {
             "Favs" -> favIds.contains(s.id)
@@ -785,16 +903,48 @@ private fun SongsScreen(
         }
         mq && ma && mt
     }.let { list ->
+        val q = query.trim()
         when (sortBy) {
             "Rating" -> list.sortedByDescending { it.rating }
             "Most Played" -> list.sortedByDescending { it.plays }
             "BPM" -> list.sortedBy { it.bpm }
-            else -> list.sortedBy { it.title }
+            else -> if (q.isNotEmpty()) {
+                list.sortedWith(
+                    compareByDescending<SongEntry> { it.title.equals(q, true) }
+                        .thenByDescending { it.title.contains(q, true) }
+                        .thenByDescending { it.artist.contains(q, true) }
+                        .thenBy { it.title }
+                )
+            } else {
+                list.sortedBy { it.title }
+            }
         }
     }
 
     Column(modifier = Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedTextField(query, { query = it }, label = { Text("Search offline or 1M+ songs online...") }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(
+            value = query,
+            onValueChange = {
+                searchNonce = 0
+                query = it
+            },
+            label = { Text("Search offline or 1M+ songs online...") },
+            singleLine = true,
+            trailingIcon = {
+                if (query.isNotEmpty()) {
+                    TextButton(onClick = { query = ""; onlineResults = emptyList() }) {
+                        Text("✕", fontSize = 14.sp)
+                    }
+                }
+            },
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = {
+                keyboard?.hide()
+                if (query.trim().length >= 2) searchNonce++
+            }),
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth().focusRequester(focusRequester)
+        )
         if (artistFilter.isNotEmpty()) FilterChip(true, onClearArtist, { Text("Artist: $artistFilter  ✕", fontSize = 11.sp) })
         Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf("All", "Favs", "Filipino", "English", "Worship", "Practice").forEach { f -> FilterChip(filterTab == f, { filterTab = f }, { Text(f, fontSize = 11.sp) }) }
@@ -804,8 +954,8 @@ private fun SongsScreen(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Button(
                     onClick = {
-                        onlineBusy = true
-                        scope.launch { onlineResults = searchOnlineCatalogAndLyrics(query.trim()); onlineBusy = false }
+                        keyboard?.hide()
+                        searchNonce++
                     },
                     enabled = !onlineBusy,
                     modifier = Modifier.weight(1f)
@@ -818,18 +968,36 @@ private fun SongsScreen(
                     modifier = Modifier.weight(1f)
                 ) { Text("Find Chords Web", fontSize = 11.sp) }
             }
-            if (onlineResults.isNotEmpty()) {
+            if (onlineResults.isNotEmpty() || onlineBusy) {
                 FilterChip(autoChordsOnSave, { autoChordsOnSave = !autoChordsOnSave }, { Text(if (autoChordsOnSave) "Auto-Add Playable Chords: ON" else "Auto-Add Playable Chords: OFF", fontSize = 11.sp) })
             }
         }
         LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (onlineBusy && onlineResults.isEmpty()) {
+                item {
+                    Text(
+                        "Searching online for \"${query.trim()}\"...",
+                        fontSize = 12.sp,
+                        color = Color(0xFF38BDF8),
+                        modifier = Modifier.padding(vertical = 4.dp)
+                    )
+                }
+            }
             if (onlineResults.isNotEmpty()) {
                 item { Text("ONLINE RESULTS (${onlineResults.size})", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF38BDF8)) }
                 items(onlineResults) { res ->
-                    Surface(color = Color(0xFF141A29), border = BorderStroke(1.dp, Color(0xFF38BDF8).copy(alpha = 0.4f)), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                    Surface(
+                        color = Color(0xFF141A29),
+                        border = BorderStroke(1.dp, Color(0xFF38BDF8).copy(alpha = 0.4f)),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { onSaveOnlineSong(res, autoChordsOnSave) }
+                    ) {
                         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text("${res.title} — ${res.artist}", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color.White)
-                            Text(if (res.plainLyrics.isNotBlank()) "Lyrics found (${res.plainLyrics.lines().size} lines) • Ready with Playable Chords" else "Catalog match (${res.genre}) • Tap Web Chords to copy", fontSize = 11.sp, color = Color(0xFF94A3B8))
+                            Text(if (res.plainLyrics.isNotBlank()) "Lyrics found (${res.plainLyrics.lines().size} lines) • Tap to open with chords" else "Catalog match (${res.genre}) • Tap Web Chords to copy", fontSize = 11.sp, color = Color(0xFF94A3B8))
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Button({ onSaveOnlineSong(res, autoChordsOnSave) }, modifier = Modifier.weight(1f)) { Text("Save + Chords", fontSize = 11.sp) }
                                 OutlinedButton({ onOpenSmartPaste(res.title, res.artist, res.plainLyrics) }, modifier = Modifier.weight(1f)) { Text("Paste Exact", fontSize = 11.sp) }
@@ -1026,7 +1194,6 @@ private fun ChordLyricLine(line: String, semi: Int, fontSize: Float, onChordTap:
             i = if (nxt == -1) line.length else nxt
         }
 
-        // Group into whole words (breaking only at spaces) so chords stay aligned and never split mid-word
         val groups = mutableListOf<List<Pair<String, String>>>()
         var current = mutableListOf<Pair<String, String>>()
         for ((chord, txt) in tokens) {
@@ -1061,7 +1228,6 @@ private fun ChordLyricLine(line: String, semi: Int, fontSize: Float, onChordTap:
     }
 
     if (!hasAnyChord) {
-        // Plain lyrics line: wraps natively to fit 100% of the screen
         Text(
             text = line,
             fontSize = fontSize.sp,
@@ -1070,7 +1236,6 @@ private fun ChordLyricLine(line: String, semi: Int, fontSize: Float, onChordTap:
             modifier = Modifier.fillMaxWidth()
         )
     } else {
-        // Chorded lyrics line: wraps word-by-word inside the screen width
         FlowRow(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(4.dp)
