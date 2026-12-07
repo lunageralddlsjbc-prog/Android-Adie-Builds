@@ -17,6 +17,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -34,6 +37,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
@@ -593,6 +597,57 @@ private fun GuitarSongbookRoot() {
 }
 
 @Composable
+private fun GuitarSongBookLogo(sizeDp: Int = 44) {
+    Canvas(modifier = Modifier.size(sizeDp.dp)) {
+        val w = size.width
+        val h = size.height
+        // Outer warm obsidian badge
+        drawRoundRect(
+            color = Color(0xFF1A140B),
+            cornerRadius = CornerRadius(w * 0.28f, w * 0.28f)
+        )
+        drawRoundRect(
+            color = Color(0xFFF59E0B),
+            cornerRadius = CornerRadius(w * 0.28f, w * 0.28f),
+            style = Stroke(width = w * 0.05f)
+        )
+        // Acoustic Guitar Pick shape
+        val pick = Path().apply {
+            moveTo(w * 0.50f, h * 0.16f)
+            cubicTo(w * 0.74f, h * 0.16f, w * 0.84f, h * 0.31f, w * 0.81f, h * 0.50f)
+            cubicTo(w * 0.78f, h * 0.68f, w * 0.62f, h * 0.82f, w * 0.50f, h * 0.87f)
+            cubicTo(w * 0.38f, h * 0.82f, w * 0.22f, h * 0.68f, w * 0.19f, h * 0.50f)
+            cubicTo(w * 0.16f, h * 0.31f, w * 0.26f, h * 0.16f, w * 0.50f, h * 0.16f)
+            close()
+        }
+        drawPath(
+            path = pick,
+            brush = Brush.linearGradient(listOf(Color(0xFFFBBF24), Color(0xFFD97706)))
+        )
+        // Sound hole
+        drawCircle(color = Color(0xFF111520), radius = w * 0.145f, center = Offset(w * 0.50f, h * 0.48f))
+        drawCircle(color = Color(0xFFFEF3C7), radius = w * 0.145f, center = Offset(w * 0.50f, h * 0.48f), style = Stroke(w * 0.025f))
+        // 4 Guitar strings
+        val stringX = listOf(0.42f, 0.473f, 0.527f, 0.58f)
+        stringX.forEach { sx ->
+            drawLine(
+                color = Color(0xFFFEF3C7),
+                start = Offset(w * sx, h * 0.22f),
+                end = Offset(w * sx, h * 0.69f),
+                strokeWidth = w * 0.022f
+            )
+        }
+        // Bridge
+        drawRoundRect(
+            color = Color(0xFF111520),
+            topLeft = Offset(w * 0.36f, h * 0.67f),
+            size = Size(w * 0.28f, h * 0.06f),
+            cornerRadius = CornerRadius(w * 0.03f, w * 0.03f)
+        )
+    }
+}
+
+@Composable
 private fun StudioIcon(kind: Int, tint: Color, sizeDp: Int) {
     Canvas(modifier = Modifier.size(sizeDp.dp)) {
         val w = size.width; val h = size.height; val st = Stroke(w * 0.11f)
@@ -644,9 +699,15 @@ private fun HomeScreen(
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("ACOUSTIC STUDIO", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFFF59E0B), letterSpacing = 1.2.sp)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            GuitarSongBookLogo(sizeDp = 40)
+                            Column {
+                                Text("GuitarSongBook", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                                Text("ACOUSTIC STUDIO", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFFF59E0B), letterSpacing = 1.1.sp)
+                            }
+                        }
                         Surface(color = Color(0xFF0A2A1B), shape = RoundedCornerShape(50), border = BorderStroke(1.dp, Color(0xFF10B981).copy(alpha = 0.4f))) {
-                            Text("${songs.size} Offline + 1M Search", fontSize = 10.sp, color = Color(0xFF34D399), modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
+                            Text("${songs.size} Offline + 1M", fontSize = 10.sp, color = Color(0xFF34D399), modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
                         }
                     }
                     Text("Play, Search & Tune", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color.White)
@@ -821,7 +882,7 @@ private fun SongPlayerScreen(
     val view = LocalView.current
     var transpose by remember(song.id) { mutableIntStateOf(0) }
     var capo by remember(song.id) { mutableIntStateOf(song.capo) }
-    var fontSize by remember { mutableFloatStateOf(16f) }
+    var fontSize by remember { mutableFloatStateOf(15f) }
     var autoScroll by remember { mutableStateOf(false) }
     var fullScreen by remember { mutableStateOf(false) }
     var showPl by remember { mutableStateOf(false) }
@@ -850,6 +911,9 @@ private fun SongPlayerScreen(
                     FilterChip(false, { transpose-- }, { Text("Key -1") })
                     FilterChip(false, { transpose++ }, { Text("Key +1") })
                     FilterChip(capo > 0, { capo = (capo + 1) % 10 }, { Text("Capo $capo") })
+                    FilterChip(false, { fontSize = (fontSize - 2f).coerceAtLeast(10f) }, { Text("A-") })
+                    FilterChip(false, { fontSize = 15f }, { Text("${fontSize.toInt()}sp") })
+                    FilterChip(false, { fontSize = (fontSize + 2f).coerceAtMost(28f) }, { Text("A+") })
                     FilterChip(showAutoChordMenu, { showAutoChordMenu = !showAutoChordMenu }, { Text("Chords+") })
                     FilterChip(false, {
                         val enc = URLEncoder.encode("${song.title} ${song.artist} guitar chords", "UTF-8")
@@ -863,7 +927,6 @@ private fun SongPlayerScreen(
                             onUpdateChords(k, aligned, "Pasted Real Chords")
                         }
                     }, { Text("Paste Chords") })
-                    FilterChip(false, { fontSize = if (fontSize >= 22f) 14f else fontSize + 2f }, { Text("Size ${fontSize.toInt()}") })
                     FilterChip(false, { showPl = true }, { Text("+Setlist") })
                     FilterChip(false, { audioPick.launch(arrayOf("audio/*")) }, { Text("Audio") })
                     FilterChip(false, { fullScreen = true }, { Text("Full") })
@@ -885,13 +948,45 @@ private fun SongPlayerScreen(
                     Text("${song.strum} • ${song.attribution}", fontSize = 10.sp, color = Color(0xFF94A3B8), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             } else {
-                Row(modifier = Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.End) { TextButton({ fullScreen = false }) { Text("Exit Full") } }
+                Row(modifier = Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilterChip(false, { fontSize = (fontSize - 2f).coerceAtLeast(10f) }, { Text("A-") })
+                        FilterChip(false, { fontSize = (fontSize + 2f).coerceAtMost(28f) }, { Text("A+") })
+                    }
+                    TextButton({ fullScreen = false }) { Text("Exit Full") }
+                }
             }
-            Column(modifier = Modifier.weight(1f).verticalScroll(scroll).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .pointerInput(Unit) {
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false)
+                            do {
+                                val event = awaitPointerEvent()
+                                if (event.changes.count { it.pressed } >= 2) {
+                                    val zoom = event.calculateZoom()
+                                    if (zoom != 1f) {
+                                        fontSize = (fontSize * zoom).coerceIn(10f, 28f)
+                                        event.changes.forEach { it.consume() }
+                                    }
+                                }
+                            } while (event.changes.any { it.pressed })
+                        }
+                    }
+                    .verticalScroll(scroll)
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 song.lyrics.lines().forEach { line ->
-                    if (line.startsWith("[") && line.endsWith("]") && !line.drop(1).dropLast(1).contains("]")) {
-                        Text(line, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
-                    } else ChordLyricLine(line, semi, fontSize, onChordTap)
+                    if (line.isBlank()) {
+                        Spacer(Modifier.height(6.dp))
+                    } else if (line.startsWith("[") && line.endsWith("]") && !line.drop(1).dropLast(1).contains("]")) {
+                        Text(line, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
+                    } else {
+                        ChordLyricLine(line, semi, fontSize, onChordTap)
+                    }
                 }
                 Spacer(Modifier.height(64.dp))
             }
@@ -907,10 +1002,11 @@ private fun SongPlayerScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ChordLyricLine(line: String, semi: Int, fontSize: Float, onChordTap: (String) -> Unit) {
-    val tokens = remember(line, semi) {
-        val out = mutableListOf<Pair<String, String>>()
+    val wordGroups = remember(line, semi) {
+        val tokens = mutableListOf<Pair<String, String>>()
         var i = 0
         while (i < line.length) {
             if (line[i] == '[') {
@@ -919,21 +1015,96 @@ private fun ChordLyricLine(line: String, semi: Int, fontSize: Float, onChordTap:
                     val ch = MusicTheory.transposeChord(line.substring(i + 1, end), semi)
                     val nxt = line.indexOf('[', end + 1)
                     val txt = if (nxt == -1) line.substring(end + 1) else line.substring(end + 1, nxt)
-                    out.add(ch to txt); i = if (nxt == -1) line.length else nxt; continue
+                    tokens.add(ch to txt)
+                    i = if (nxt == -1) line.length else nxt
+                    continue
                 }
             }
             val nxt = line.indexOf('[', i)
             val txt = if (nxt == -1) line.substring(i) else line.substring(i, nxt)
-            out.add("" to txt); i = if (nxt == -1) line.length else nxt
+            tokens.add("" to txt)
+            i = if (nxt == -1) line.length else nxt
         }
-        out
+
+        // Group into whole words (breaking only at spaces) so chords stay aligned and never split mid-word
+        val groups = mutableListOf<List<Pair<String, String>>>()
+        var current = mutableListOf<Pair<String, String>>()
+        for ((chord, txt) in tokens) {
+            if (txt.isEmpty()) {
+                current.add(chord to "")
+                groups.add(current)
+                current = mutableListOf()
+                continue
+            }
+            var idx = 0
+            var firstPart = true
+            while (idx < txt.length) {
+                val spaceIdx = txt.indexOf(' ', idx)
+                val end = if (spaceIdx == -1) txt.length else spaceIdx + 1
+                val part = txt.substring(idx, end)
+                val c = if (firstPart) chord else ""
+                firstPart = false
+                current.add(c to part)
+                if (spaceIdx != -1) {
+                    groups.add(current)
+                    current = mutableListOf()
+                }
+                idx = end
+            }
+        }
+        if (current.isNotEmpty()) groups.add(current)
+        groups
     }
-    Row(modifier = Modifier.horizontalScroll(rememberScrollState())) {
-        tokens.forEach { (ch, txt) ->
-            Column {
-                if (ch.isNotEmpty()) Text("$ch ", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold, fontSize = (fontSize - 1f).sp, fontFamily = FontFamily.Monospace, modifier = Modifier.clickable { onChordTap(ch) })
-                else Text(" ", fontSize = (fontSize - 1f).sp)
-                Text(txt, fontSize = fontSize.sp, fontFamily = FontFamily.Monospace)
+
+    val hasAnyChord = remember(wordGroups) {
+        wordGroups.any { group -> group.any { it.first.isNotEmpty() } }
+    }
+
+    if (!hasAnyChord) {
+        // Plain lyrics line: wraps natively to fit 100% of the screen
+        Text(
+            text = line,
+            fontSize = fontSize.sp,
+            fontFamily = FontFamily.Monospace,
+            lineHeight = (fontSize * 1.35f).sp,
+            modifier = Modifier.fillMaxWidth()
+        )
+    } else {
+        // Chorded lyrics line: wraps word-by-word inside the screen width
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            wordGroups.forEach { group ->
+                Row {
+                    group.forEach { (ch, txt) ->
+                        Column {
+                            if (ch.isNotEmpty()) {
+                                Text(
+                                    text = "$ch ",
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = (fontSize - 1f).sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    modifier = Modifier.clickable { onChordTap(ch) }
+                                )
+                            } else {
+                                Text(
+                                    text = " ",
+                                    fontSize = (fontSize - 1f).sp,
+                                    fontFamily = FontFamily.Monospace
+                                )
+                            }
+                            if (txt.isNotEmpty()) {
+                                Text(
+                                    text = txt,
+                                    fontSize = fontSize.sp,
+                                    fontFamily = FontFamily.Monospace
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
     }
