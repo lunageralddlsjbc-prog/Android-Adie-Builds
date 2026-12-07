@@ -1,4 +1,5 @@
 ```kotlin
+// app/src/main/java/com/adie/guitarsongbook/MainActivity.kt
 package com.adie.guitarsongbook
 
 import android.Manifest
@@ -108,8 +109,7 @@ private object MusicTheory {
         "G#" to 8, "Ab" to 8, "A" to 9, "A#" to 10, "Bb" to 10, "B" to 11, "Cb" to 11
     )
     private val openMidi = listOf(40, 45, 50, 55, 59, 64)
-    private val chordRx = Regex("^[A-G](#|b)?(m|maj|min|dim|aug|sus|add|M)?[0-9]*(b5|#5|b9|#9|add[0-9]+)?(/[A-G](#|b)?)?$")
-    private val barTokens = setOf("|", "||", "/", "-", "*", "x2", "x3", "x4", "N.C.", "NC")
+    private val chordRx = Regex("^[A-G](#|b)?(maj|min|dim|aug|sus|add|m)?[0-9]*(b5|#5|b9|#9)?(/[A-G](#|b)?)?$")
 
     val playableProgressions = listOf(
         Triple("Pop / OPM (G-D-Em-C)", "G", listOf("G", "D", "Em", "C")),
@@ -167,51 +167,45 @@ private object MusicTheory {
     }
 
     fun convertOverLyricToChordPro(raw: String): Pair<String, String> {
-        val normalized = raw.replace("\r\n", "\n").replace("\t", "    ")
-        if (normalized.contains("[") && normalized.contains("]") &&
-            Regex("\\[[A-G](#|b)?[^\\]]*\\]").containsMatchIn(normalized)
-        ) {
-            val k = Regex("\\[([A-G][^\\]]*)\\]").find(normalized)?.groupValues?.get(1) ?: "G"
-            return normalized to k
+        if (raw.contains("[") && raw.contains("]")) {
+            val k = Regex("\\[([A-G](#|b)?[^\\]]*)\\]").find(raw)?.groupValues?.get(1) ?: "G"
+            return raw to k
         }
-        val lines = normalized.lines()
+        val lines = raw.lines()
         val out = mutableListOf<String>()
         var key = "G"; var gotKey = false; var i = 0
         while (i < lines.size) {
-            val cur = lines[i]
-            val trimmed = cur.trim()
-            if (trimmed.matches(Regex("^(Intro|Verse|Pre-Chorus|Chorus|Bridge|Outro|Interlude|Solo|Refrain|Coda|Tag).*?:?$", RegexOption.IGNORE_CASE))) {
-                out.add("[${trimmed.removeSuffix(":")}]")
-                i++
-                continue
-            }
-            val nxt = if (i + 1 < lines.size) lines[i + 1] else ""
+            val cur = lines[i].replace("\t", "    ")
+            val nxt = if (i + 1 < lines.size) lines[i + 1].replace("\t", "    ") else ""
             if (isChordLine(cur) && nxt.isNotBlank() && !isChordLine(nxt)) {
                 val matches = Regex("\\S+").findAll(cur).toList().reversed()
                 val sb = StringBuilder(nxt)
                 for (m in matches) {
-                    val tok = m.value.trim('(', ')', ',', '.')
-                    if (!chordRx.matches(tok)) continue
-                    while (sb.length < m.range.first) sb.append(' ')
-                    sb.insert(m.range.first, "[$tok]")
-                }
-                if (!gotKey) {
-                    cur.trim().split(Regex("\\s+")).firstOrNull { chordRx.matches(it.trim('(', ')')) }?.let {
-                        key = it.trim('(', ')'); gotKey = true
+                    val tok = m.value.trim('|', '(', ')', '*', ',')
+                    if (chordRx.matches(tok)) {
+                        while (sb.length < m.range.first) sb.append(' ')
+                        sb.insert(m.range.first, "[$tok]")
+                        if (!gotKey) {
+                            key = tok
+                            gotKey = true
+                        }
                     }
                 }
                 out.add(sb.toString()); i += 2
             } else if (isChordLine(cur)) {
-                val joined = cur.trim().split(Regex("\\s+")).joinToString(" ") { rawTok ->
-                    val tok = rawTok.trim('(', ')')
-                    if (chordRx.matches(tok)) "[$tok]" else rawTok
-                }
-                if (!gotKey) {
-                    cur.trim().split(Regex("\\s+")).firstOrNull { chordRx.matches(it.trim('(', ')')) }?.let {
-                        key = it.trim('(', ')'); gotKey = true
+                val toks = cur.trim().split(Regex("\\s+")).mapNotNull { rawTok ->
+                    val tok = rawTok.trim('|', '(', ')', '*', ',')
+                    when {
+                        chordRx.matches(tok) -> {
+                            if (!gotKey) { key = tok; gotKey = true }
+                            "[$tok]"
+                        }
+                        rawTok == "|" -> "|"
+                        else -> null
                     }
                 }
-                out.add(joined); i++
+                out.add(toks.joinToString(" "))
+                i++
             } else {
                 out.add(cur); i++
             }
@@ -222,31 +216,29 @@ private object MusicTheory {
     private fun isChordLine(s: String): Boolean {
         val t = s.trim()
         if (t.isEmpty()) return false
-        val toks = t.split(Regex("\\s+")).filter { it !in barTokens }
+        val toks = t.split(Regex("\\s+"))
+            .map { it.trim('|', '(', ')', '*', ',') }
+            .filter { it.isNotEmpty() && it != "-" && it != "/" && !it.equals("N.C.", true) && !it.matches(Regex("x[0-9]+", RegexOption.IGNORE_CASE)) }
         if (toks.isEmpty()) return false
-        val ok = toks.count { chordRx.matches(it.trim('(', ')', ',', '.')) }
-        if (ok == 0 || (toks.size == 1 && (t == "A" || t == "I"))) return false
-        return ok * 100 / toks.size >= 65
+        val ok = toks.count { chordRx.matches(it) }
+        if (ok == 0 || (toks.size == 1 && (toks[0] == "A" || toks[0] == "I"))) return false
+        return ok * 100 / toks.size >= 70
     }
 
     val chords: List<ChordShape> = listOf(
-        // Major
         ChordShape("C", "Major", listOf(-1, 3, 2, 0, 1, 0), listOf(0, 3, 2, 0, 1, 0), "Beginner"),
         ChordShape("C#", "Major", listOf(-1, 4, 6, 6, 6, 4), listOf(0, 1, 2, 3, 4, 1), "Intermediate"),
-        ChordShape("Db", "Major", listOf(-1, 4, 6, 6, 6, 4), listOf(0, 1, 2, 3, 4, 1), "Intermediate"),
         ChordShape("D", "Major", listOf(-1, -1, 0, 2, 3, 2), listOf(0, 0, 0, 1, 3, 2), "Beginner"),
         ChordShape("Eb", "Major", listOf(-1, 6, 8, 8, 8, 6), listOf(0, 1, 2, 3, 4, 1), "Intermediate"),
         ChordShape("E", "Major", listOf(0, 2, 2, 1, 0, 0), listOf(0, 2, 3, 1, 0, 0), "Beginner"),
         ChordShape("F", "Major", listOf(1, 3, 3, 2, 1, 1), listOf(1, 3, 4, 2, 1, 1), "Intermediate"),
         ChordShape("F#", "Major", listOf(2, 4, 4, 3, 2, 2), listOf(1, 3, 4, 2, 1, 1), "Intermediate"),
-        ChordShape("Gb", "Major", listOf(2, 4, 4, 3, 2, 2), listOf(1, 3, 4, 2, 1, 1), "Intermediate"),
         ChordShape("G", "Major", listOf(3, 2, 0, 0, 0, 3), listOf(2, 1, 0, 0, 0, 3), "Beginner"),
         ChordShape("Ab", "Major", listOf(4, 6, 6, 5, 4, 4), listOf(1, 3, 4, 2, 1, 1), "Intermediate"),
         ChordShape("A", "Major", listOf(-1, 0, 2, 2, 2, 0), listOf(0, 0, 1, 2, 3, 0), "Beginner"),
         ChordShape("Bb", "Major", listOf(-1, 1, 3, 3, 3, 1), listOf(0, 1, 2, 3, 4, 1), "Intermediate"),
         ChordShape("B", "Major", listOf(-1, 2, 4, 4, 4, 2), listOf(0, 1, 2, 3, 4, 1), "Intermediate"),
 
-        // Minor
         ChordShape("Am", "Minor", listOf(-1, 0, 2, 2, 1, 0), listOf(0, 0, 2, 3, 1, 0), "Beginner"),
         ChordShape("Bbm", "Minor", listOf(-1, 1, 3, 3, 2, 1), listOf(0, 1, 3, 4, 2, 1), "Intermediate"),
         ChordShape("Bm", "Minor", listOf(-1, 2, 4, 4, 3, 2), listOf(0, 1, 3, 4, 2, 1), "Intermediate"),
@@ -260,7 +252,6 @@ private object MusicTheory {
         ChordShape("Gm", "Minor", listOf(3, 5, 5, 3, 3, 3), listOf(1, 3, 4, 1, 1, 1), "Intermediate"),
         ChordShape("G#m", "Minor", listOf(4, 6, 6, 4, 4, 4), listOf(1, 3, 4, 1, 1, 1), "Intermediate"),
 
-        // Dominant 7th
         ChordShape("A7", "7th", listOf(-1, 0, 2, 0, 2, 0), listOf(0, 0, 2, 0, 3, 0), "Beginner"),
         ChordShape("Bb7", "7th", listOf(-1, 1, 3, 1, 3, 1), listOf(0, 1, 3, 1, 4, 1), "Intermediate"),
         ChordShape("B7", "7th", listOf(-1, 2, 1, 2, 0, 2), listOf(0, 2, 1, 3, 0, 4), "Beginner"),
@@ -274,7 +265,6 @@ private object MusicTheory {
         ChordShape("G7", "7th", listOf(3, 2, 0, 0, 0, 1), listOf(3, 2, 0, 0, 0, 1), "Beginner"),
         ChordShape("Ab7", "7th", listOf(4, 6, 4, 5, 4, 4), listOf(1, 3, 1, 2, 1, 1), "Intermediate"),
 
-        // Major 7th
         ChordShape("Amaj7", "Maj7", listOf(-1, 0, 2, 1, 2, 0), listOf(0, 0, 2, 1, 3, 0), "Beginner"),
         ChordShape("Bbmaj7", "Maj7", listOf(-1, 1, 3, 2, 3, 1), listOf(0, 1, 3, 2, 4, 1), "Intermediate"),
         ChordShape("Cmaj7", "Maj7", listOf(-1, 3, 2, 0, 0, 0), listOf(0, 3, 2, 0, 0, 0), "Beginner"),
@@ -284,7 +274,6 @@ private object MusicTheory {
         ChordShape("Fmaj7", "Maj7", listOf(-1, -1, 3, 2, 1, 0), listOf(0, 0, 3, 2, 1, 0), "Beginner"),
         ChordShape("Gmaj7", "Maj7", listOf(3, 2, 0, 0, 0, 2), listOf(2, 1, 0, 0, 0, 3), "Beginner"),
 
-        // Minor 7th
         ChordShape("Am7", "m7", listOf(-1, 0, 2, 0, 1, 0), listOf(0, 0, 2, 0, 1, 0), "Beginner"),
         ChordShape("Bm7", "m7", listOf(-1, 2, 4, 2, 3, 2), listOf(0, 1, 3, 1, 2, 1), "Intermediate"),
         ChordShape("Cm7", "m7", listOf(-1, 3, 5, 3, 4, 3), listOf(0, 1, 3, 1, 2, 1), "Intermediate"),
@@ -296,75 +285,61 @@ private object MusicTheory {
         ChordShape("Gm7", "m7", listOf(3, 5, 3, 3, 3, 3), listOf(1, 3, 1, 1, 1, 1), "Intermediate"),
         ChordShape("G#m7", "m7", listOf(4, 6, 4, 4, 4, 4), listOf(1, 3, 1, 1, 1, 1), "Intermediate"),
 
-        // Sus / Add / 6
         ChordShape("Asus2", "Sus/Add", listOf(-1, 0, 2, 2, 0, 0), listOf(0, 0, 1, 2, 0, 0), "Beginner"),
         ChordShape("Asus4", "Sus/Add", listOf(-1, 0, 2, 2, 3, 0), listOf(0, 0, 1, 2, 3, 0), "Beginner"),
         ChordShape("A7sus4", "Sus/Add", listOf(-1, 0, 2, 0, 3, 0), listOf(0, 0, 1, 0, 3, 0), "Beginner"),
         ChordShape("Cadd9", "Sus/Add", listOf(-1, 3, 2, 0, 3, 3), listOf(0, 2, 1, 0, 3, 4), "Beginner"),
         ChordShape("Dsus2", "Sus/Add", listOf(-1, -1, 0, 2, 3, 0), listOf(0, 0, 0, 1, 3, 0), "Beginner"),
         ChordShape("Dsus4", "Sus/Add", listOf(-1, -1, 0, 2, 3, 3), listOf(0, 0, 0, 1, 2, 3), "Beginner"),
-        ChordShape("D7sus4", "Sus/Add", listOf(-1, -1, 0, 2, 1, 3), listOf(0, 0, 0, 2, 1, 4), "Beginner"),
+        ChordShape("D7sus4", "Sus/Add", listOf(-1, -1, 0, 2, 1, 3), listOf(0, 0, 0, 2, 1, 3), "Beginner"),
         ChordShape("Esus4", "Sus/Add", listOf(0, 2, 2, 2, 0, 0), listOf(0, 1, 2, 3, 0, 0), "Beginner"),
         ChordShape("E7sus4", "Sus/Add", listOf(0, 2, 0, 2, 0, 0), listOf(0, 2, 0, 3, 0, 0), "Beginner"),
         ChordShape("G6", "Sus/Add", listOf(3, 2, 0, 0, 0, 0), listOf(2, 1, 0, 0, 0, 0), "Beginner"),
 
-        // Slash
-        ChordShape("G/B", "Slash", listOf(-1, 2, 0, 0, 3, 3), listOf(0, 1, 0, 0, 3, 4), "Beginner"),
-        ChordShape("D/F#", "Slash", listOf(2, 0, 0, 2, 3, 2), listOf(1, 0, 0, 2, 4, 3), "Intermediate"),
-        ChordShape("D/A", "Slash", listOf(-1, 0, 0, 2, 3, 2), listOf(0, 0, 0, 1, 3, 2), "Beginner"),
-        ChordShape("C/G", "Slash", listOf(3, 3, 2, 0, 1, 0), listOf(3, 4, 2, 0, 1, 0), "Beginner"),
+        ChordShape("Am/G", "Slash", listOf(3, 0, 2, 2, 1, 0), listOf(3, 0, 2, 2, 1, 0), "Beginner"),
         ChordShape("C/E", "Slash", listOf(0, 3, 2, 0, 1, 0), listOf(0, 3, 2, 0, 1, 0), "Beginner"),
-        ChordShape("Am/G", "Slash", listOf(3, 0, 2, 2, 1, 0), listOf(3, 0, 1, 2, 1, 0), "Beginner"),
+        ChordShape("C/G", "Slash", listOf(3, 3, 2, 0, 1, 0), listOf(3, 4, 2, 0, 1, 0), "Beginner"),
+        ChordShape("D/A", "Slash", listOf(-1, 0, 0, 2, 3, 2), listOf(0, 0, 0, 1, 3, 2), "Beginner"),
+        ChordShape("D/F#", "Slash", listOf(2, 0, 0, 2, 3, 2), listOf(1, 0, 0, 2, 4, 3), "Intermediate"),
         ChordShape("F/C", "Slash", listOf(-1, 3, 3, 2, 1, 1), listOf(0, 3, 4, 2, 1, 1), "Intermediate"),
+        ChordShape("G/B", "Slash", listOf(-1, 2, 0, 0, 3, 3), listOf(0, 1, 0, 0, 3, 4), "Beginner"),
 
-        // Dim / Aug / Power
         ChordShape("Bdim", "Dim/Aug", listOf(-1, 2, 3, 4, 3, -1), listOf(0, 1, 2, 4, 3, 0), "Advanced"),
         ChordShape("Bm7b5", "Dim/Aug", listOf(-1, 2, 3, 2, 3, -1), listOf(0, 1, 3, 2, 4, 0), "Intermediate"),
         ChordShape("Caug", "Dim/Aug", listOf(-1, 3, 2, 1, 1, 0), listOf(0, 4, 3, 1, 2, 0), "Advanced"),
-        ChordShape("G5", "Power", listOf(3, 5, 5, -1, -1, -1), listOf(1, 3, 4, 0, 0, 0), "Beginner")
+
+        ChordShape("E5", "Power", listOf(0, 2, 2, -1, -1, -1), listOf(0, 1, 2, 0, 0, 0), "Beginner"),
+        ChordShape("G5", "Power", listOf(3, 5, 5, -1, -1, -1), listOf(1, 3, 4, 0, 0, 0), "Beginner"),
+        ChordShape("A5", "Power", listOf(-1, 0, 2, 2, -1, -1), listOf(0, 0, 1, 2, 0, 0), "Beginner")
     )
 
     fun findChord(name: String): ChordShape {
         val clean = name.trim()
         chords.firstOrNull { it.name.equals(clean, true) }?.let { return it }
-        val mainPart = clean.substringBefore("/")
-        chords.firstOrNull { it.name.equals(mainPart, true) }?.let { return it.copy(name = clean) }
-
-        val rl = if (mainPart.length >= 2 && (mainPart[1] == '#' || mainPart[1] == 'b')) 2 else 1
-        val rootIdx = idxMap[mainPart.take(rl)] ?: return chords.first()
-        val quality = mainPart.drop(rl).lowercase()
-
-        // Prefer 5th-string A-shape (roots Bb..Eb -> frets 1..6) or 6th-string E-shape (roots F..A -> frets 1..5)
-        val eShift = (rootIdx - 4 + 12) % 12
-        val aShift = (rootIdx - 9 + 12) % 12
-        val useAShape = eShift > 6 && aShift in 1..7
-
-        val frets = if (useAShape) {
-            val baseA = when {
-                quality.startsWith("m7b5") -> listOf(-1, 0, 1, 0, 1, -1)
-                quality.startsWith("maj7") -> listOf(-1, 0, 2, 1, 2, 0)
-                quality.startsWith("m7") || quality.startsWith("min7") -> listOf(-1, 0, 2, 0, 1, 0)
-                quality.startsWith("7") -> listOf(-1, 0, 2, 0, 2, 0)
-                quality.startsWith("sus4") -> listOf(-1, 0, 2, 2, 3, 0)
-                quality.startsWith("sus2") -> listOf(-1, 0, 2, 2, 0, 0)
-                quality.startsWith("m") -> listOf(-1, 0, 2, 2, 1, 0)
-                quality == "5" -> listOf(-1, 0, 2, 2, -1, -1)
-                else -> listOf(-1, 0, 2, 2, 2, 0)
-            }
-            baseA.map { if (it < 0) -1 else it + aShift }
-        } else {
-            val baseE = when {
-                quality.startsWith("maj7") -> listOf(0, 2, 1, 1, 0, 0)
-                quality.startsWith("m7") || quality.startsWith("min7") -> listOf(0, 2, 0, 0, 0, 0)
-                quality.startsWith("7") -> listOf(0, 2, 0, 1, 0, 0)
-                quality.startsWith("sus4") -> listOf(0, 2, 2, 2, 0, 0)
-                quality.startsWith("m") -> listOf(0, 2, 2, 0, 0, 0)
-                quality == "5" -> listOf(0, 2, 2, -1, -1, -1)
-                else -> listOf(0, 2, 2, 1, 0, 0)
-            }
-            baseE.map { if (it < 0) -1 else it + eShift }
+        val noBass = clean.substringBefore("/")
+        chords.firstOrNull { it.name.equals(noBass, true) }?.let { return it.copy(name = clean) }
+        val rl = if (noBass.length >= 2 && (noBass[1] == '#' || noBass[1] == 'b')) 2 else 1
+        val idx = idxMap[noBass.take(rl)] ?: 0
+        val suffix = noBass.drop(rl)
+        val useAShape = idx in listOf(10, 11, 0, 1, 2, 3)
+        val fret = if (useAShape) ((idx - 9 + 12) % 12) else ((idx - 4 + 12) % 12)
+        val baseFrets = when {
+            useAShape && suffix.startsWith("m7") -> listOf(-1, 0, 2, 0, 1, 0)
+            useAShape && suffix.startsWith("maj7") -> listOf(-1, 0, 2, 1, 2, 0)
+            useAShape && suffix.startsWith("7") -> listOf(-1, 0, 2, 0, 2, 0)
+            useAShape && suffix.startsWith("sus4") -> listOf(-1, 0, 2, 2, 3, 0)
+            useAShape && suffix.startsWith("sus2") -> listOf(-1, 0, 2, 2, 0, 0)
+            useAShape && suffix.startsWith("m") -> listOf(-1, 0, 2, 2, 1, 0)
+            useAShape -> listOf(-1, 0, 2, 2, 2, 0)
+            suffix.startsWith("m7") -> listOf(0, 2, 0, 0, 0, 0)
+            suffix.startsWith("maj7") -> listOf(0, 2, 1, 1, 0, 0)
+            suffix.startsWith("7") -> listOf(0, 2, 0, 1, 0, 0)
+            suffix.startsWith("sus4") -> listOf(0, 2, 2, 2, 0, 0)
+            suffix.startsWith("m") -> listOf(0, 2, 2, 0, 0, 0)
+            else -> listOf(0, 2, 2, 1, 0, 0)
         }
-        return ChordShape(clean, "Movable Barre", frets, listOf(1, 3, 4, 2, 1, 1), "Intermediate")
+        val shifted = baseFrets.map { if (it < 0) -1 else it + fret }
+        return ChordShape(clean, "Barre", shifted, listOf(1, 1, 3, 4, 2, 1), "Intermediate")
     }
 }
 
@@ -375,14 +350,14 @@ private class SongbookDbHelper(context: Context) : SQLiteOpenHelper(context, "ad
         db.execSQL("CREATE TABLE IF NOT EXISTS playlists (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT)")
         db.execSQL("CREATE TABLE IF NOT EXISTS playlist_items (playlist_id INTEGER, song_id INTEGER, PRIMARY KEY(playlist_id, song_id))")
         db.execSQL("CREATE TABLE IF NOT EXISTS history (song_id INTEGER PRIMARY KEY, played_at INTEGER)")
-        seedCatalog(db, updateExisting = false)
+        seedCatalog(db, overwriteBuiltIn = false)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        seedCatalog(db, updateExisting = true)
+        seedCatalog(db, overwriteBuiltIn = true)
     }
 
-    private fun seedCatalog(db: SQLiteDatabase, updateExisting: Boolean) {
+    private fun seedCatalog(db: SQLiteDatabase, overwriteBuiltIn: Boolean) {
         val rawRows = listOf(
             "Bahay Kubo~Filipino Folk~OPM / Folk~Filipino~C~96~Beginner~0~3/4 D-DU~[Verse 1]\\n[C]Bahay kubo, kahit [G7]munti\\nAng halaman doon ay [C]sari-sari\\n[F]Singkamas at [C]talong, sigaril[G7]yas at ma[C]ni\\n[F]Sitaw, ba[C]taw, pa[G7]ta[C]ni\\n\\n[Verse 2]\\n[C]Kundol, patola, [G7]upo't kalabasa\\nAt saka mayroon pang [C]labanos, mustasa\\n[F]Sibuyas, ka[C]matis, ba[G7]wang at lu[C]ya\\nSa paligid-ligid ay [G7]puno ng li[C]nga.~Public Domain",
             "Leron Leron Sinta~Filipino Folk~OPM / Folk~Filipino~G~112~Beginner~0~D-DU-UDU~[Verse]\\n[G]Leron Leron sinta, bu[D7]ko ng papaya\\nDala-dala'y buslo, sisid[G]lan ng sinta\\nPag[G7]dating sa dulo'y na[C]bali ang sanga\\n[G]Kapos kapalaran, hu[D7]manap ng i[G]ba~Public Domain",
@@ -396,12 +371,12 @@ private class SongbookDbHelper(context: Context) : SQLiteOpenHelper(context, "ad
             "Si Felimon~Visayan Folk~OPM / Folk~Filipino~G~110~Beginner~0~D-DU-UDU~[Verse]\\n[G]Si Felimon, si Felimon, namasol sa kadagatan\\nNakakuha, nakakuha sang isda nga tam[D7]bakan\\nGibaligya, gibaligya sa merkado nga guba\\nAng halin pulos kura, igo lang sa [G]panuba~Public Domain",
             "Manang Biday~Ilocano Folk~OPM / Folk~Filipino~C~102~Beginner~0~3/4 Strum~[Verse]\\n[C]Manang Biday, ilukat mo [G7]man\\nTa bintana ikalumbabam\\nTa kitaem toy kinayawan\\nAy matayakon no dinak ka[C]asian~Public Domain",
             "Lupang Hinirang~Julian Felipe~Classic~Filipino~G~100~Intermediate~0~4/4 March~[Verse]\\n[G]Bayang magiliw, perlas ng silanga[D7]nan\\nAlab ng puso, sa dibdib mo'y bu[G]hay\\n[G]Lupang hinirang, duyan ka ng magi[C]ting\\nSa manlulupig, [G]di ka [D7]pasisi[G]il~Public Domain",
-            "Amazing Grace~John Newton~Worship~English~G~72~Beginner~0~3/4 D-DU~[Verse 1]\\nA[G]mazing [G7]grace how [C]sweet the [G]sound\\nThat saved a wretch like [D7]me\\nI [G]once was [G7]lost but [C]now am [G]found\\nWas [Em]blind, but [D7]now I [G]see~Public Domain",
+            "Amazing Grace~John Newton~Worship~English~G~72~Beginner~0~3/4 D-DU~[Verse 1]\\nA[G]mazing [G7]grace how [C]sweet the [G]sound\\nThat [G]saved a wretch like [D7]me\\nI [G]once was [G7]lost but [C]now am [G]found\\nWas [Em]blind but [D7]now I [G]see~Public Domain",
             "Be Thou My Vision~Irish Traditional~Worship~English~D~82~Beginner~0~3/4 Strum~[Verse]\\n[D]Be Thou my Vision, O [G]Lord of my [D]heart\\n[A]Naught be all else to me, [G]save that Thou [A]art\\n[G]Thou my best [D]thought, by [Bm]day or by [G]night\\n[D]Waking or [G]sleeping, Thy [A]presence my [D]light~Public Domain",
             "What a Friend We Have in Jesus~Joseph Scriven~Worship~English~D~78~Beginner~0~D-DU-UDU~[Verse]\\n[D]What a friend we have in [G]Jesus\\n[D]All our sins and [Bm]griefs to [A]bear\\n[D]What a privilege to [G]carry\\n[D]Everything to [A7]God in [D]prayer~Public Domain",
             "Holy Holy Holy~Reginald Heber~Worship~English~D~86~Beginner~0~4/4 Steady~[Verse]\\n[D]Holy, [Bm]holy, [A]holy! [D]Lord God Al[G]migh[D]ty!\\n[D]Early in the [A]morning our [E7]song shall rise to [A]Thee\\n[D]Holy, [Bm]holy, [A]holy! [D]Merciful and [G]migh[D]ty\\n[Bm]God in three [G]Persons, [A7]blessed Trini[D]ty~Public Domain",
             "It Is Well With My Soul~Horatio Spafford~Worship~English~C~74~Beginner~0~D-DU-UDU~[Verse]\\nWhen [C]peace like a river at[Am]tendeth my [Dm]way\\nWhen [G7]sorrows like sea billows [C]roll\\nWhat[C]ever my [F]lot, Thou hast [D7]taught me to [G]say\\nIt is [C]well, it is [F]well [G7]with my [C]soul~Public Domain",
-            "Silent Night~Franz Gruber~Worship~English~C~68~Beginner~0~6/8 Arpeggio~[Verse]\\n[C]Silent night, holy night\\n[G7]All is calm, [C]all is bright\\n[F]Round yon Virgin [C]Mother and Child\\n[F]Holy Infant so [C]tender and mild\\n[G7]Sleep in heavenly [C]peace, [G7]sleep in heavenly [C]peace~Public Domain",
+            "Silent Night~Franz Gruber~Worship~English~C~68~Beginner~0~6/8 Arpeggio~[Verse]\\n[C]Silent night, holy night\\n[G7]All is calm, [C]all is bright\\n[F]Round yon Virgin [C]Mother and Child\\n[F]Holy Infant so [C]tender and mild\\n[G7]Sleep in heavenly [C]peace\\n[G7]Sleep in heavenly [C]peace~Public Domain",
             "House of the Rising Sun~Traditional Folk~Folk / Rock~English~Am~78~Intermediate~0~6/8 Arpeggio~[Verse]\\nThere [Am]is a [C]house in [D]New Or[F]leans\\nThey [Am]call the [C]Rising [E7]Sun\\nAnd it's [Am]been the [C]ruin of [D]many a poor [F]boy\\nAnd [Am]God I [E7]know I'm [Am]one~Public Domain",
             "Scarborough Fair~Traditional English~Folk~English~Am~84~Intermediate~0~3/4 Picking~[Verse]\\n[Am]Are you going to [G]Scarborough [Am]Fair\\n[C]Parsley, [Am]sage, rose[D]mary and [Am]thyme\\nRe[Am]member [C]me to [D]one who lives [Am]there\\nFor [Am]once she [G]was a true love of [Am]mine~Public Domain",
             "Wayfaring Stranger~American Folk~Country / Folk~English~Am~76~Beginner~0~D-DU-UDU~[Verse]\\nI am a [Am]poor wayfaring stranger\\nTraveling [Dm]through this world of [Am]woe\\nYet there's no [Am]sickness, toil nor danger\\nIn that [E7]bright world to which I [Am]go~Public Domain",
@@ -420,17 +395,18 @@ private class SongbookDbHelper(context: Context) : SQLiteOpenHelper(context, "ad
             rawRows.forEach { row ->
                 val p = row.split("~")
                 if (p.size == 11) {
-                    val exists = db.rawQuery("SELECT COUNT(*) FROM songs WHERE title = ?", arrayOf(p[0])).use { c -> c.moveToFirst() && c.getInt(0) > 0 }
-                    val cv = ContentValues().apply {
+                    val values = ContentValues().apply {
                         put("title", p[0]); put("artist", p[1]); put("genre", p[2]); put("language", p[3])
                         put("song_key", p[4]); put("bpm", p[5].toInt()); put("difficulty", p[6]); put("capo", p[7].toInt())
                         put("strum", p[8]); put("lyrics", p[9].replace("\\n", "\n")); put("attribution", p[10])
                     }
+                    val exists = db.rawQuery("SELECT COUNT(*) FROM songs WHERE title = ?", arrayOf(p[0])).use { c -> c.moveToFirst() && c.getInt(0) > 0 }
                     if (!exists) {
-                        cv.put("rating", 4); cv.put("plays", 0)
-                        db.insert("songs", null, cv)
-                    } else if (updateExisting) {
-                        db.update("songs", cv, "title = ?", arrayOf(p[0]))
+                        values.put("rating", 4)
+                        values.put("plays", 0)
+                        db.insert("songs", null, values)
+                    } else if (overwriteBuiltIn) {
+                        db.update("songs", values, "title = ?", arrayOf(p[0]))
                     }
                 }
             }
@@ -544,7 +520,7 @@ private suspend fun searchOnlineCatalogAndLyrics(query: String): List<OnlineSear
     val enc = URLEncoder.encode(query.trim(), "UTF-8")
     runCatching {
         val conn = (URL("https://lrclib.net/api/search?q=$enc").openConnection() as HttpURLConnection).apply {
-            setRequestProperty("User-Agent", "AdieGuitarSongbook/2.0")
+            setRequestProperty("User-Agent", "AdieGuitarSongbook/1.0")
             connectTimeout = 8000; readTimeout = 8000
         }
         if (conn.responseCode == 200) {
@@ -641,15 +617,13 @@ private fun GuitarSongbookRoot() {
                                 onOpenSong = { s -> db.recordPlayed(s.id); refresh(); activeSong = s },
                                 onToggleFav = { db.toggleFav(it); refresh() },
                                 onSaveOnlineSong = { online, addGuideChords ->
-                                    val (body, key, attr) = if (online.plainLyrics.isNotBlank() && addGuideChords) {
-                                        val (cLyrics, cKey) = MusicTheory.applyPlayableChords(online.plainLyrics, 0)
-                                        Triple(cLyrics, cKey, "LRCLIB + Guide Chords (Tap Web Chords for exact)")
-                                    } else if (online.plainLyrics.isNotBlank()) {
-                                        Triple(online.plainLyrics, "G", "LRCLIB Plain Lyrics (Tap Web Chords -> Paste Chords)")
+                                    val (lyricsWithChords, key) = if (online.plainLyrics.isNotBlank() && addGuideChords) {
+                                        MusicTheory.applyPlayableChords(online.plainLyrics, 0)
                                     } else {
-                                        Triple("[Verse]\nTap 'Web Chords' above to copy real guitar chords, then tap 'Paste Chords'!", "G", "Needs Real Chords")
+                                        online.plainLyrics.ifBlank { "[Verse]\nTap Web Chords above to copy real guitar chords, then tap Paste Chords!" } to "G"
                                     }
-                                    val newId = db.insertSong(SongEntry(0, online.title, online.artist, online.genre, "Online", key, 92, "Intermediate", 0, "D-DU-UDU", body, attr, 4, 0))
+                                    val attr = if (addGuideChords) "LRCLIB + Guide Chords (Tap Web Chords for Real)" else "LRCLIB Lyrics (Tap Web Chords + Paste)"
+                                    val newId = db.insertSong(SongEntry(0, online.title, online.artist, online.genre, "Online", key, 92, "Intermediate", 0, "D-DU-UDU", lyricsWithChords, attr, 4, 0))
                                     val fresh = refresh()
                                     activeSong = fresh.firstOrNull { it.id == newId }
                                 },
@@ -719,8 +693,15 @@ private fun GuitarSongBookLogo(sizeDp: Int = 44) {
     Canvas(modifier = Modifier.size(sizeDp.dp)) {
         val w = size.width
         val h = size.height
-        drawRoundRect(color = Color(0xFF1A140B), cornerRadius = CornerRadius(w * 0.28f, w * 0.28f))
-        drawRoundRect(color = Color(0xFFF59E0B), cornerRadius = CornerRadius(w * 0.28f, w * 0.28f), style = Stroke(width = w * 0.05f))
+        drawRoundRect(
+            color = Color(0xFF1A140B),
+            cornerRadius = CornerRadius(w * 0.28f, w * 0.28f)
+        )
+        drawRoundRect(
+            color = Color(0xFFF59E0B),
+            cornerRadius = CornerRadius(w * 0.28f, w * 0.28f),
+            style = Stroke(width = w * 0.05f)
+        )
         val pick = Path().apply {
             moveTo(w * 0.50f, h * 0.16f)
             cubicTo(w * 0.74f, h * 0.16f, w * 0.84f, h * 0.31f, w * 0.81f, h * 0.50f)
@@ -729,13 +710,26 @@ private fun GuitarSongBookLogo(sizeDp: Int = 44) {
             cubicTo(w * 0.16f, h * 0.31f, w * 0.26f, h * 0.16f, w * 0.50f, h * 0.16f)
             close()
         }
-        drawPath(path = pick, brush = Brush.linearGradient(listOf(Color(0xFFFBBF24), Color(0xFFD97706))))
+        drawPath(
+            path = pick,
+            brush = Brush.linearGradient(listOf(Color(0xFFFBBF24), Color(0xFFD97706)))
+        )
         drawCircle(color = Color(0xFF111520), radius = w * 0.145f, center = Offset(w * 0.50f, h * 0.48f))
         drawCircle(color = Color(0xFFFEF3C7), radius = w * 0.145f, center = Offset(w * 0.50f, h * 0.48f), style = Stroke(w * 0.025f))
         listOf(0.42f, 0.473f, 0.527f, 0.58f).forEach { sx ->
-            drawLine(color = Color(0xFFFEF3C7), start = Offset(w * sx, h * 0.22f), end = Offset(w * sx, h * 0.69f), strokeWidth = w * 0.022f)
+            drawLine(
+                color = Color(0xFFFEF3C7),
+                start = Offset(w * sx, h * 0.22f),
+                end = Offset(w * sx, h * 0.69f),
+                strokeWidth = w * 0.022f
+            )
         }
-        drawRoundRect(color = Color(0xFF111520), topLeft = Offset(w * 0.36f, h * 0.67f), size = Size(w * 0.28f, h * 0.06f), cornerRadius = CornerRadius(w * 0.03f, w * 0.03f))
+        drawRoundRect(
+            color = Color(0xFF111520),
+            topLeft = Offset(w * 0.36f, h * 0.67f),
+            size = Size(w * 0.28f, h * 0.06f),
+            cornerRadius = CornerRadius(w * 0.03f, w * 0.03f)
+        )
     }
 }
 
@@ -795,18 +789,18 @@ private fun HomeScreen(
                             GuitarSongBookLogo(sizeDp = 42)
                             Column {
                                 Text("GuitarSongBook", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                                Text("ADIE ACOUSTIC STUDIO", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFFF59E0B), letterSpacing = 1.1.sp)
+                                Text("ACOUSTIC STUDIO", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFFF59E0B), letterSpacing = 1.1.sp)
                             }
                         }
                         Surface(color = Color(0xFF0A2A1B), shape = RoundedCornerShape(50), border = BorderStroke(1.dp, Color(0xFF10B981).copy(alpha = 0.4f))) {
-                            Text("${songs.size} Verified", fontSize = 10.sp, color = Color(0xFF34D399), modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
+                            Text("${songs.size} Offline", fontSize = 10.sp, color = Color(0xFF34D399), modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
                         }
                     }
                     Text("Play, Search & Tune", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                    Text("Verified chord charts + 75+ fretboards + Smart Web Chord Paste + Mic Tuner.", fontSize = 12.sp, color = Color(0xFFCBD5E1))
+                    Text("Offline songbook + Artists A–Z + 1M+ online lyrics + real web chord aligner.", fontSize = 12.sp, color = Color(0xFFCBD5E1))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
                         Button(onClick = { onGoTab(AppTab.SONGS) }, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF59E0B), contentColor = Color.Black)) {
-                            Text("Browse & Search", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text("Search 1M+ Songs", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
                         OutlinedButton(onClick = { onGoTab(AppTab.ARTISTS) }, border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.6f))) {
                             Text("Artists A–Z", fontSize = 12.sp, color = Color(0xFFFBBF24))
@@ -823,7 +817,7 @@ private fun HomeScreen(
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                AccentTile("Smart Import", "Paste Exact Chords", Color(0xFFA78BFA), 1, Modifier.weight(1f)) { onGoStudio(StudioSub.IMPORT) }
+                AccentTile("Smart Import", ".json.gz / Paste", Color(0xFFA78BFA), 1, Modifier.weight(1f)) { onGoStudio(StudioSub.IMPORT) }
                 AccentTile("Setlists & Practice", "Loops & Themes", Color(0xFFF472B6), 2, Modifier.weight(1f)) { onGoStudio(StudioSub.PLAYLISTS) }
             }
         }
@@ -860,7 +854,7 @@ private fun SongsScreen(
     var filterTab by remember { mutableStateOf("All") }
     var sortBy by remember { mutableStateOf("Title") }
     var onlineBusy by remember { mutableStateOf(false) }
-    var addGuideChords by remember { mutableStateOf(false) }
+    var autoChordsOnSave by remember { mutableStateOf(false) }
     var onlineResults by remember { mutableStateOf(listOf<OnlineSearchResult>()) }
 
     val filtered = songs.filter { s ->
@@ -886,7 +880,7 @@ private fun SongsScreen(
     }
 
     Column(modifier = Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedTextField(query, { query = it }, label = { Text("Search offline or online songs...") }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(query, { query = it }, label = { Text("Search offline or 1M+ songs online...") }, singleLine = true, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth())
         if (artistFilter.isNotEmpty()) FilterChip(true, onClearArtist, { Text("Artist: $artistFilter  ✕", fontSize = 11.sp) })
         Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf("All", "Favs", "Filipino", "English", "Worship", "Practice").forEach { f -> FilterChip(filterTab == f, { filterTab = f }, { Text(f, fontSize = 11.sp) }) }
@@ -901,34 +895,30 @@ private fun SongsScreen(
                     },
                     enabled = !onlineBusy,
                     modifier = Modifier.weight(1f)
-                ) { Text(if (onlineBusy) "Searching..." else "Search Lyrics", fontSize = 11.sp) }
+                ) { Text(if (onlineBusy) "Searching..." else "Search 1M+ Online", fontSize = 11.sp) }
                 OutlinedButton(
                     onClick = {
-                        val enc = URLEncoder.encode(query.trim(), "UTF-8")
-                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.ultimate-guitar.com/search.php?search_type=title&value=$enc")))
+                        val enc = URLEncoder.encode("${query.trim()} guitar chords", "UTF-8")
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=$enc")))
                     },
                     modifier = Modifier.weight(1f)
-                ) { Text("Real Chords (UG)", fontSize = 11.sp) }
+                ) { Text("Find Chords Web", fontSize = 11.sp) }
             }
             if (onlineResults.isNotEmpty()) {
-                FilterChip(
-                    selected = addGuideChords,
-                    onClick = { addGuideChords = !addGuideChords },
-                    label = { Text(if (addGuideChords) "Guide Chords: ON (Not Original)" else "Guide Chords: OFF (Save Plain -> Paste Real Chords)", fontSize = 10.sp) }
-                )
+                FilterChip(autoChordsOnSave, { autoChordsOnSave = !autoChordsOnSave }, { Text(if (autoChordsOnSave) "Guide Chords (Not Original): ON" else "Guide Chords: OFF (Save Lyrics Only)", fontSize = 11.sp) })
             }
         }
         LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (onlineResults.isNotEmpty()) {
-                item { Text("ONLINE LYRICS (${onlineResults.size}) • Copy real chords via 'Real Chords (UG)'", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF38BDF8)) }
+                item { Text("ONLINE RESULTS (${onlineResults.size})", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF38BDF8)) }
                 items(onlineResults) { res ->
                     Surface(color = Color(0xFF141A29), border = BorderStroke(1.dp, Color(0xFF38BDF8).copy(alpha = 0.4f)), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text("${res.title} — ${res.artist}", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = Color.White)
-                            Text(if (res.plainLyrics.isNotBlank()) "Lyrics found (${res.plainLyrics.lines().size} lines)" else "Catalog match (${res.genre}) • Copy chords from UG & Paste", fontSize = 11.sp, color = Color(0xFF94A3B8))
+                            Text(if (res.plainLyrics.isNotBlank()) "Lyrics found (${res.plainLyrics.lines().size} lines) • Tap Save or Paste Real Chords" else "Catalog match (${res.genre}) • Copy chords from web then Paste Exact", fontSize = 11.sp, color = Color(0xFF94A3B8))
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button({ onSaveOnlineSong(res, addGuideChords) }, modifier = Modifier.weight(1f)) { Text(if (addGuideChords) "Save + Guide" else "Save Lyrics", fontSize = 11.sp) }
-                                OutlinedButton({ onOpenSmartPaste(res.title, res.artist, res.plainLyrics) }, modifier = Modifier.weight(1f)) { Text("Paste Exact", fontSize = 11.sp) }
+                                Button({ onSaveOnlineSong(res, autoChordsOnSave) }, modifier = Modifier.weight(1f)) { Text(if (autoChordsOnSave) "Save + Guide" else "Save Lyrics", fontSize = 11.sp) }
+                                OutlinedButton({ onOpenSmartPaste(res.title, res.artist, res.plainLyrics) }, modifier = Modifier.weight(1f)) { Text("Paste Real Chords", fontSize = 11.sp) }
                             }
                         }
                     }
@@ -983,7 +973,6 @@ private fun SongPlayerScreen(
     var fullScreen by remember { mutableStateOf(false) }
     var showPl by remember { mutableStateOf(false) }
     var showAutoChordMenu by remember { mutableStateOf(false) }
-    var statusMsg by remember { mutableStateOf("") }
     val scroll = rememberScrollState()
     val audioPick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) runCatching { MediaPlayer().apply { setDataSource(context, uri); prepare(); start() } }
@@ -994,7 +983,7 @@ private fun SongPlayerScreen(
 
     val semi = transpose - capo
     val soundingKey = MusicTheory.transposeKey(song.key, transpose)
-    val shapeKey = MusicTheory.transposeKey(song.key, semi)
+    val playKey = MusicTheory.transposeKey(song.key, semi)
 
     Box(modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -1004,8 +993,11 @@ private fun SongPlayerScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(song.title, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
-                            if (capo > 0) "${song.artist} • Key $soundingKey • Capo $capo (Play $shapeKey)" else "${song.artist} • Key $soundingKey",
-                            fontSize = 11.sp, color = MaterialTheme.colorScheme.primary
+                            if (capo > 0) "${song.artist} • Key $soundingKey • Capo $capo (Play $playKey)" else "${song.artist} • Key $soundingKey",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                     TextButton(onClick = onToggleFav) { Text(if (isFav) "★" else "☆", fontSize = 20.sp) }
@@ -1018,27 +1010,21 @@ private fun SongPlayerScreen(
                     FilterChip(false, { fontSize = 15f }, { Text("${fontSize.toInt()}sp") })
                     FilterChip(false, { fontSize = (fontSize + 2f).coerceAtMost(28f) }, { Text("A+") })
                     FilterChip(false, {
-                        val enc = URLEncoder.encode("${song.title} ${song.artist}", "UTF-8")
-                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.ultimate-guitar.com/search.php?search_type=title&value=$enc")))
-                    }, { Text("Find Real Chords") })
+                        val enc = URLEncoder.encode("${song.title} ${song.artist} guitar chords", "UTF-8")
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=$enc")))
+                    }, { Text("Web Chords") })
                     FilterChip(false, {
                         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                         val clip = cm.primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
                         if (clip.isNotBlank()) {
                             val (aligned, k) = MusicTheory.convertOverLyricToChordPro(clip)
                             onUpdateChords(k, aligned, "Pasted Real Chords")
-                            statusMsg = "Updated with pasted chords (Key $k)"
-                        } else {
-                            statusMsg = "Clipboard is empty — copy chords from web first"
                         }
                     }, { Text("Paste Chords") })
-                    FilterChip(showAutoChordMenu, { showAutoChordMenu = !showAutoChordMenu }, { Text("Guide Chords") })
+                    FilterChip(showAutoChordMenu, { showAutoChordMenu = !showAutoChordMenu }, { Text("Guide+") })
                     FilterChip(false, { showPl = true }, { Text("+Setlist") })
                     FilterChip(false, { audioPick.launch(arrayOf("audio/*")) }, { Text("Audio") })
                     FilterChip(false, { fullScreen = true }, { Text("Full") })
-                }
-                if (statusMsg.isNotBlank()) {
-                    Text(statusMsg, fontSize = 11.sp, color = Color(0xFF10B981), modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp))
                 }
                 if (showAutoChordMenu) {
                     Row(modifier = Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1164,7 +1150,9 @@ private fun ChordLyricLine(line: String, semi: Int, fontSize: Float, onChordTap:
         groups
     }
 
-    val hasAnyChord = remember(wordGroups) { wordGroups.any { g -> g.any { it.first.isNotEmpty() } } }
+    val hasAnyChord = remember(wordGroups) {
+        wordGroups.any { group -> group.any { it.first.isNotEmpty() } }
+    }
 
     if (!hasAnyChord) {
         Text(
@@ -1193,10 +1181,18 @@ private fun ChordLyricLine(line: String, semi: Int, fontSize: Float, onChordTap:
                                     modifier = Modifier.clickable { onChordTap(ch) }
                                 )
                             } else {
-                                Text(" ", fontSize = (fontSize - 1f).sp, fontFamily = FontFamily.Monospace)
+                                Text(
+                                    text = " ",
+                                    fontSize = (fontSize - 1f).sp,
+                                    fontFamily = FontFamily.Monospace
+                                )
                             }
                             if (txt.isNotEmpty()) {
-                                Text(text = txt, fontSize = fontSize.sp, fontFamily = FontFamily.Monospace)
+                                Text(
+                                    text = txt,
+                                    fontSize = fontSize.sp,
+                                    fontFamily = FontFamily.Monospace
+                                )
                             }
                         }
                     }
@@ -1210,16 +1206,12 @@ private fun ChordLyricLine(line: String, semi: Int, fontSize: Float, onChordTap:
 private fun FretboardDiagram(chord: ChordShape, leftHanded: Boolean) {
     val frets = if (leftHanded) chord.frets.reversed() else chord.frets
     val fingers = if (leftHanded) chord.fingers.reversed() else chord.fingers
-    val posFrets = frets.filter { it > 0 }
-    val minF = posFrets.minOrNull() ?: 1
-    val maxF = posFrets.maxOrNull() ?: 1
+    val minF = frets.filter { it > 0 }.minOrNull() ?: 1
+    val maxF = frets.filter { it > 0 }.maxOrNull() ?: 1
     val base = if (maxF <= 4) 1 else minF
-
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        if (base > 1) Text("Fret $base", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFFF59E0B))
-        Row(modifier = Modifier.width(190.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-            frets.forEach { f -> Text(if (f < 0) "X" else if (f == 0) "O" else " ", fontSize = 11.sp, fontFamily = FontFamily.Monospace) }
-        }
+        if (base > 1) Text("Fret $base", fontSize = 11.sp, color = Color(0xFFF59E0B))
+        Row(modifier = Modifier.width(190.dp), horizontalArrangement = Arrangement.SpaceBetween) { frets.forEach { f -> Text(if (f < 0) "X" else if (f == 0) "O" else " ", fontSize = 11.sp, fontFamily = FontFamily.Monospace) } }
         Canvas(modifier = Modifier.width(190.dp).height(130.dp)) {
             val dx = size.width / 5f; val dy = size.height / 4f
             for (s in 0..5) drawLine(Color.Gray, Offset(s * dx, 0f), Offset(s * dx, size.height), 2.5f)
@@ -1229,9 +1221,7 @@ private fun FretboardDiagram(chord: ChordShape, leftHanded: Boolean) {
                 if (f > 0 && rel in 1..4) drawCircle(Color(0xFFF59E0B), 12f, Offset(s * dx, (rel - 0.5f) * dy))
             }
         }
-        Row(modifier = Modifier.width(190.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-            fingers.forEach { fg -> Text(if (fg > 0) "$fg" else "-", fontSize = 11.sp, color = Color(0xFF94A3B8)) }
-        }
+        Row(modifier = Modifier.width(190.dp), horizontalArrangement = Arrangement.SpaceBetween) { fingers.forEach { fg -> Text(if (fg > 0) "$fg" else "-", fontSize = 11.sp, color = Color(0xFF94A3B8)) } }
     }
 }
 
@@ -1365,7 +1355,7 @@ private fun StudioMoreScreen(
                 }
                 Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) { cats.forEach { c -> FilterChip(cat == c, { cat = c }, { Text(c, fontSize = 11.sp) }) } }
                 LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(list.chunked(4)) { row -> Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) { row.forEach { ch -> OutlinedButton({ sel = ch }, modifier = Modifier.weight(1f)) { Text(ch.name, fontSize = 11.sp, maxLines = 1) } } } }
+                    items(list.chunked(4)) { row -> Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) { row.forEach { ch -> OutlinedButton({ sel = ch }, modifier = Modifier.weight(1f)) { Text(ch.name, fontSize = 12.sp, maxLines = 1) } } } }
                 }
             }
             StudioSub.PLAYLISTS -> {
@@ -1452,7 +1442,7 @@ private fun StudioMoreScreen(
                         Text("THEME SKIN", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { ThemeSkin.entries.forEach { sk -> FilterChip(skin == sk, { onSkin(sk) }, { Text(sk.label, fontSize = 11.sp) }) } }
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) { Text("Left-Handed Fretboard"); Switch(leftHanded, { onToggleLeft() }) }
-                        Text("Offline-First • 75+ Verified Chords + Web Paste + LRCLIB Search", fontSize = 12.sp, color = Color(0xFF10B981))
+                        Text("Offline-First • Accurate Chord Shapes + LRCLIB/iTunes Search", fontSize = 12.sp, color = Color(0xFF10B981))
                     }
                 }
             }
@@ -1477,45 +1467,78 @@ private fun SongRowCard(song: SongEntry, isFav: Boolean, onOpen: () -> Unit, onT
 }
 ```
 
----
-
-### 2. Custom APK Launcher Logo (Home Screen Icon)
-
-Put these 4 XML files inside your project's `res/` folder (`app/src/main/res/`):
-
-* **`res/drawable/ic_launcher_background.xml`**
 ```xml
+<!-- app/src/main/res/drawable/ic_launcher_background.xml -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <path android:fillColor="#080A0F" android:pathData="M0,0h108v108h-108z" />
-    <path android:fillColor="#16120B" android:pathData="M54,54m-48,0a48,48 0,1 1,96 0a48,48 0,1 1,-96 0" />
-    <path android:fillColor="#00000000" android:strokeColor="#33F59E0B" android:strokeWidth="1.5" android:pathData="M54,54m-40,0a40,40 0,1 1,80 0a40,40 0,1 1,-80 0" />
+    <path
+        android:fillColor="#080A0F"
+        android:pathData="M0,0h108v108h-108z" />
+    <path
+        android:fillColor="#16120B"
+        android:pathData="M54,54m-48,0a48,48 0,1 1,96 0a48,48 0,1 1,-96 0" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#33F59E0B"
+        android:strokeWidth="1.5"
+        android:pathData="M54,54m-40,0a40,40 0,1 1,80 0a40,40 0,1 1,-80 0" />
 </vector>
 ```
 
-* **`res/drawable/ic_launcher_foreground.xml`**
 ```xml
+<!-- app/src/main/res/drawable/ic_launcher_foreground.xml -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <path android:fillColor="#F59E0B" android:pathData="M54,24 C71,24 80,34 79,48 C78,63 64,79 54,84 C44,79 30,63 29,48 C28,34 37,24 54,24 Z" />
-    <path android:fillColor="#D97706" android:pathData="M54,28 C68,28 75,36 74,48 C73,61 62,74 54,79 C46,74 35,61 34,48 C33,36 40,28 54,28 Z" />
-    <path android:fillColor="#080A0F" android:strokeColor="#FEF3C7" android:strokeWidth="1.6" android:pathData="M54,48m-10,0a10,10 0,1 1,20 0a10,10 0,1 1,-20 0" />
-    <path android:fillColor="#00000000" android:strokeColor="#FEF3C7" android:strokeWidth="1.3" android:pathData="M48,27 L48,66 M52,26 L52,66 M56,26 L56,66 M60,27 L60,66" />
-    <path android:fillColor="#111520" android:pathData="M42,65 L66,65 L66,70 L42,70 Z" />
+    <path
+        android:fillColor="#F59E0B"
+        android:pathData="M54,24 C71,24 80,34 79,48 C78,63 64,79 54,84 C44,79 30,63 29,48 C28,34 37,24 54,24 Z" />
+    <path
+        android:fillColor="#D97706"
+        android:pathData="M54,28 C68,28 75,36 74,48 C73,61 62,74 54,79 C46,74 35,61 34,48 C33,36 40,28 54,28 Z" />
+    <path
+        android:fillColor="#080A0F"
+        android:strokeColor="#FEF3C7"
+        android:strokeWidth="1.6"
+        android:pathData="M54,48m-10,0a10,10 0,1 1,20 0a10,10 0,1 1,-20 0" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FEF3C7"
+        android:strokeWidth="1.3"
+        android:pathData="M48,27 L48,66 M52,26 L52,66 M56,26 L56,66 M60,27 L60,66" />
+    <path
+        android:fillColor="#111520"
+        android:pathData="M42,65 L66,65 L66,70 L42,70 Z" />
 </vector>
 ```
 
-* **`res/mipmap-anydpi-v26/ic_launcher.xml`** and **`res/mipmap-anydpi-v26/ic_launcher_round.xml`**
 ```xml
+<!-- app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml -->
 <?xml version="1.0" encoding="utf-8"?>
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
     <background android:drawable="@drawable/ic_launcher_background" />
     <foreground android:drawable="@drawable/ic_launcher_foreground" />
 </adaptive-icon>
+```
+
+```xml
+<!-- app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml -->
+<?xml version="1.0" encoding="utf-8"?>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@drawable/ic_launcher_background" />
+    <foreground android:drawable="@drawable/ic_launcher_foreground" />
+</adaptive-icon>
+```
+
+```xml
+<!-- app/src/main/AndroidManifest.xml (application tag attributes) -->
+<application
+    android:icon="@mipmap/ic_launcher"
+    android:roundIcon="@mipmap/ic_launcher_round"
+    android:label="GuitarSongBook" />
 ```
