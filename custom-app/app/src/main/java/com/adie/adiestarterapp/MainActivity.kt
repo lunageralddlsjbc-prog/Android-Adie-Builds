@@ -16,6 +16,11 @@ import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.net.Uri
 import android.os.Bundle
+import android.view.Window
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -59,7 +64,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.*
 import org.json.JSONArray
@@ -671,6 +678,27 @@ object SmartChordConverter {
         return out.joinToString("\n")
     }
 
+    fun extractFromWebText(rawPageText: String): String {
+        if (rawPageText.isBlank()) return ""
+        val lines = rawPageText.replace("\t", "    ").replace("\r\n", "\n").split("\n")
+        val chordIndices = mutableListOf<Int>()
+        for (idx in lines.indices) {
+            val l = lines[idx]
+            if (isChordLine(l) || BRACKETED_CHORD.containsMatchIn(l)) {
+                chordIndices.add(idx)
+            }
+        }
+        if (chordIndices.size < 2) return ""
+        val start = max(0, chordIndices.first() - 2)
+        val end = min(lines.lastIndex, chordIndices.last() + 3)
+        val junk = listOf("cookie", "privacy policy", "sign in", "log in", "subscribe", "advertisement", "autoscroll", "font size", "simplify chords", "transpose")
+        val filtered = (start..end).map { lines[it] }.filter { line ->
+            val low = line.trim().lowercase(Locale.US)
+            junk.none { low.contains(it) }
+        }
+        return autoConvertIfNeeded(filtered.joinToString("\n"))
+    }
+
     private fun isChordLine(line: String): Boolean {
         val trimmed = line.trim()
         if (trimmed.isEmpty()) return false
@@ -768,6 +796,7 @@ object ScaleTheoryEngine {
         return steps.indices.map { i -> ChordEngine.pitchClassToName(rootPc + steps[i], flats) + quals[i] }
     }
 }
+
 // ============================================================================
 // 4. SQLITE OFFLINE SONGBOOK DATABASE
 // ============================================================================
@@ -794,11 +823,9 @@ class SongbookDatabase(context: Context) : SQLiteOpenHelper(context, "fretcraft_
             )
         """.trimIndent())
         db.execSQL("CREATE INDEX idx_songs_title_artist ON songs(title, artist)")
-
         db.execSQL("CREATE TABLE playlists (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL)")
         db.execSQL("CREATE TABLE playlist_songs (playlist_id INTEGER NOT NULL, song_id INTEGER NOT NULL, added_at INTEGER NOT NULL, PRIMARY KEY (playlist_id, song_id))")
         db.execSQL("CREATE TABLE app_prefs (pref_key TEXT PRIMARY KEY, pref_val TEXT NOT NULL)")
-
         seedVerifiedStarterSongs(db)
     }
 
@@ -852,20 +879,12 @@ class SongbookDatabase(context: Context) : SQLiteOpenHelper(context, "fretcraft_
         )
         for ((idx, s) in starters.withIndex()) {
             val cv = ContentValues().apply {
-                put("catalog_source_id", s.catalogSourceId)
-                put("title", s.title)
-                put("artist", s.artist)
-                put("album", s.album)
-                put("genre", s.genre)
-                put("musical_key", s.musicalKey)
-                put("capo", s.capo)
-                put("bpm", s.bpm)
-                put("chordpro_content", s.chordProContent)
-                put("source_label", s.sourceLabel)
-                put("verified_arrangement", 1)
+                put("catalog_source_id", s.catalogSourceId); put("title", s.title); put("artist", s.artist)
+                put("album", s.album); put("genre", s.genre); put("musical_key", s.musicalKey)
+                put("capo", s.capo); put("bpm", s.bpm); put("chordpro_content", s.chordProContent)
+                put("source_label", s.sourceLabel); put("verified_arrangement", 1)
                 put("favorite", if (s.favorite) 1 else 0)
-                put("created_at", now - idx * 1000L)
-                put("last_opened_at", now - idx * 1000L)
+                put("created_at", now - idx * 1000L); put("last_opened_at", now - idx * 1000L)
             }
             db.insert("songs", null, cv)
         }
@@ -938,17 +957,10 @@ class SongbookDatabase(context: Context) : SQLiteOpenHelper(context, "fretcraft_
             return updated
         }
         val newSong = Song(
-            catalogSourceId = entry.sourceId,
-            title = entry.title,
-            artist = entry.artist,
-            album = entry.album,
-            genre = entry.genre,
-            musicalKey = ChordProParser.parse(fullChordPro, 0, 0).key,
-            chordProContent = fullChordPro,
-            sourceLabel = entry.sourceProvider,
-            verifiedArrangement = verified,
-            createdAt = now,
-            lastOpenedAt = now
+            catalogSourceId = entry.sourceId, title = entry.title, artist = entry.artist,
+            album = entry.album, genre = entry.genre, musicalKey = ChordProParser.parse(fullChordPro, 0, 0).key,
+            chordProContent = fullChordPro, sourceLabel = entry.sourceProvider,
+            verifiedArrangement = verified, createdAt = now, lastOpenedAt = now
         )
         val id = saveSong(newSong)
         return newSong.copy(id = id)
@@ -957,27 +969,19 @@ class SongbookDatabase(context: Context) : SQLiteOpenHelper(context, "fretcraft_
     fun saveSong(song: Song): Long {
         val parsed = ChordProParser.parse(song.chordProContent, 0, 0)
         val cv = ContentValues().apply {
-            put("catalog_source_id", song.catalogSourceId)
-            put("title", song.title.trim())
-            put("artist", song.artist.trim())
-            put("album", song.album.trim())
-            put("genre", song.genre.trim())
-            put("musical_key", song.musicalKey.ifBlank { parsed.key })
-            put("capo", song.capo.coerceIn(0, 11))
-            put("bpm", song.bpm.coerceIn(40, 240))
-            put("chordpro_content", song.chordProContent)
-            put("source_label", song.sourceLabel)
+            put("catalog_source_id", song.catalogSourceId); put("title", song.title.trim())
+            put("artist", song.artist.trim()); put("album", song.album.trim())
+            put("genre", song.genre.trim()); put("musical_key", song.musicalKey.ifBlank { parsed.key })
+            put("capo", song.capo.coerceIn(0, 11)); put("bpm", song.bpm.coerceIn(40, 240))
+            put("chordpro_content", song.chordProContent); put("source_label", song.sourceLabel)
             put("verified_arrangement", if (song.verifiedArrangement) 1 else 0)
             put("favorite", if (song.favorite) 1 else 0)
-            put("created_at", song.createdAt)
-            put("last_opened_at", song.lastOpenedAt)
+            put("created_at", song.createdAt); put("last_opened_at", song.lastOpenedAt)
         }
         return if (song.id > 0L) {
             writableDatabase.update("songs", cv, "id = ?", arrayOf(song.id.toString()))
             song.id
-        } else {
-            writableDatabase.insert("songs", null, cv)
-        }
+        } else writableDatabase.insert("songs", null, cv)
     }
 
     fun deleteSong(songId: Long) {
@@ -1052,10 +1056,8 @@ class SongbookDatabase(context: Context) : SQLiteOpenHelper(context, "fretcraft_
             val cv = ContentValues().apply { put("pref_key", k); put("pref_val", v) }
             writableDatabase.insertWithOnConflict("app_prefs", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
         }
-        put("dark_theme", s.darkTheme.toString())
-        put("left_handed", s.leftHandedMode.toString())
-        put("a4_hz", s.a4CalibrationHz.toString())
-        put("custom_notes", s.customTuningNotes)
+        put("dark_theme", s.darkTheme.toString()); put("left_handed", s.leftHandedMode.toString())
+        put("a4_hz", s.a4CalibrationHz.toString()); put("custom_notes", s.customTuningNotes)
         put("custom_midi", s.customTuningMidi)
     }
 
@@ -1260,10 +1262,8 @@ object CatalogClient {
             append("{title: ").append(entry.title).append("}\n")
             append("{artist: ").append(entry.artist).append("}\n")
             append("{key: C}\n{tempo: 100}\n\n")
-            append("{comment: Metadata & lyrics saved from ").append(entry.sourceProvider)
-                .append(". Tap 'Find Chords' then 'Paste & Auto-Convert' to attach real chords automatically.}\n\n")
             if (authorizedLyrics.isNotEmpty()) append(authorizedLyrics)
-            else append("[Verse 1]\nLyrics not returned by lyrics API.\nTap 'Find Chords' or 'Edit' to paste any chord sheet (auto-converts).")
+            else append("[Verse 1]\nLyrics not returned by lyrics API.\nTap 'Find Chords (In-App)' or 'Edit' to attach a chord sheet.")
         }
         db.saveOrUpdateFromCatalog(entry, doc, verified = false)
     }
@@ -1783,7 +1783,7 @@ fun SongListItemCard(
                     StudioBadge("Key: ${song.musicalKey}", palette.bgElevated, palette.textPrimary)
                     if (song.capo > 0) StudioBadge("Capo ${song.capo}", palette.accentSoft, palette.accentPrimary)
                     StudioBadge(
-                        text = if (song.verifiedArrangement) "Verified Chords" else "Unverified / Lyrics",
+                        text = if (song.verifiedArrangement) "Verified Chords" else "Lyrics Only",
                         bg = if (song.verifiedArrangement) palette.tunerGreen.copy(alpha = 0.15f) else palette.tunerWarn.copy(alpha = 0.15f),
                         fg = if (song.verifiedArrangement) palette.tunerGreen else palette.tunerWarn
                     )
@@ -1933,6 +1933,7 @@ fun HomeDashboardScreen(
         }
     }
 }
+
 // ============================================================================
 // 10. 1M+ CATALOG SEARCH SCREEN
 // ============================================================================
@@ -2532,6 +2533,7 @@ fun StudioScreen(
         )
     }
 }
+
 // ============================================================================
 // 13. SETTINGS SCREEN (Theme, Left-Handed, A4 Calibration, Backup & Restore)
 // ============================================================================
@@ -2633,8 +2635,108 @@ fun SettingsScreen(
 }
 
 // ============================================================================
-// 14. SONG READER SCREEN (Transpose, Capo, Auto-Scroll, Auto-Convert Chords)
+// 14. IN-APP CHORD BROWSER + SONG READER SCREEN
 // ============================================================================
+@Composable
+fun InAppChordBrowserDialog(
+    songTitle: String,
+    artist: String,
+    palette: StudioPalette,
+    onChordsExtracted: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val searchUrl = remember(songTitle, artist) {
+        val q = URLEncoder.encode("$songTitle $artist guitar chords", "UTF-8")
+        "https://duckduckgo.com/?q=$q"
+    }
+    var pageTitle by remember { mutableStateOf("In-App Chord Finder") }
+    var progress by remember { mutableIntStateOf(0) }
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(color = palette.bgPrimary, modifier = Modifier.fillMaxSize().safeDrawingPadding()) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                Surface(color = palette.bgSurface, border = BorderStroke(1.dp, palette.divider)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(onClick = onDismiss) { Text("Close", color = palette.tunerRed, fontWeight = FontWeight.Bold) }
+                        Text(pageTitle, color = palette.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(horizontal = 6.dp))
+                        TextButton(onClick = { if (webViewRef?.canGoBack() == true) webViewRef?.goBack() }) { Text("←", color = palette.textPrimary, fontSize = 18.sp) }
+                        TextButton(onClick = { webViewRef?.reload() }) { Text("↻", color = palette.accentSecondary, fontSize = 18.sp) }
+                    }
+                }
+
+                if (progress in 1..99) {
+                    LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth(), color = palette.accentPrimary)
+                }
+
+                AndroidView(
+                    factory = { ctx ->
+                        WebView(ctx).apply {
+                            settings.javaScriptEnabled = true
+                            settings.domStorageEnabled = true
+                            settings.builtInZoomControls = true
+                            settings.displayZoomControls = false
+                            webChromeClient = object : WebChromeClient() {
+                                override fun onProgressChanged(view: WebView?, newProgress: Int) { progress = newProgress }
+                                override fun onReceivedTitle(view: WebView?, title: String?) { if (!title.isNullOrBlank()) pageTitle = title }
+                            }
+                            webViewClient = object : WebViewClient() {
+                                override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                                    val url = request?.url?.toString() ?: return true
+                                    return !(url.startsWith("https://") || url.startsWith("http://"))
+                                }
+                            }
+                            loadUrl(searchUrl)
+                            webViewRef = this
+                        }
+                    },
+                    modifier = Modifier.weight(1f).fillMaxWidth()
+                )
+
+                Surface(color = palette.bgSurface, border = BorderStroke(1.dp, palette.divider)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Open any chord chart above, then tap:", color = palette.textSecondary, fontSize = 11.sp, modifier = Modifier.weight(1f))
+                        Button(
+                            onClick = {
+                                val wv = webViewRef ?: return@Button
+                                val js = """
+                                    (function(){
+                                      var pres = Array.from(document.querySelectorAll('pre'));
+                                      var best = pres.sort(function(a,b){ return b.innerText.length - a.innerText.length; })[0];
+                                      if (best && best.innerText.trim().length > 40) return best.innerText;
+                                      return document.body ? document.body.innerText : '';
+                                    })()
+                                """.trimIndent()
+                                wv.evaluateJavascript(js) { raw ->
+                                    val decoded = try { JSONArray("[$raw]").optString(0, "") } catch (_: Throwable) { "" }
+                                    val extracted = SmartChordConverter.extractFromWebText(decoded)
+                                    if (extracted.isBlank()) {
+                                        Toast.makeText(context, "Open a chord page first, then tap Grab Chords!", Toast.LENGTH_LONG).show()
+                                    } else {
+                                        onChordsExtracted(extracted)
+                                    }
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = palette.accentPrimary, contentColor = palette.onAccent)
+                        ) { Text("Grab & Auto-Convert", fontWeight = FontWeight.Bold, fontSize = 12.sp) }
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 fun SongReaderScreen(
     song: Song,
@@ -2654,6 +2756,7 @@ fun SongReaderScreen(
     var scrollSpeed by remember { mutableFloatStateOf(2.0f) }
     var metroActive by remember { mutableStateOf(false) }
     var inspectedChord by remember { mutableStateOf<String?>(null) }
+    var showInAppFinder by remember { mutableStateOf(false) }
 
     val scrollState = rememberScrollState()
     val parsed = remember(song.chordProContent, transpose, capo) { ChordProParser.parse(song.chordProContent, transpose, capo) }
@@ -2754,26 +2857,23 @@ fun SongReaderScreen(
                     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         val warnText = when {
                             parsed.unknownChords.isNotEmpty() -> "Warning: Unverified chord(s) detected (${parsed.unknownChords.joinToString(", ")}). Tap any chord to inspect."
-                            parsed.uniqueChords.isEmpty() -> "No guitar chords saved yet. Tap 'Find Chords', copy any chord sheet from the web, then tap 'Paste & Auto-Convert'."
+                            parsed.uniqueChords.isEmpty() -> "No guitar chords saved yet. Tap 'Find Chords (In-App)' to grab real chords without leaving the app."
                             else -> "Notice: Arrangement is marked unverified (${song.sourceLabel})."
                         }
                         Text(warnText, color = palette.tunerWarn, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
 
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(
-                                onClick = {
-                                    val q = URLEncoder.encode("${song.title} ${song.artist} guitar chords", "UTF-8")
-                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=$q")))
-                                },
+                                onClick = { showInAppFinder = true },
                                 modifier = Modifier.weight(1f), contentPadding = PaddingValues(vertical = 6.dp)
-                            ) { Text("Find Chords", fontSize = 11.sp, color = palette.accentSecondary, fontWeight = FontWeight.Bold) }
+                            ) { Text("Find Chords (In-App)", fontSize = 11.sp, color = palette.accentSecondary, fontWeight = FontWeight.Bold) }
 
                             Button(
                                 onClick = {
                                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                                     val clipText = cm.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
                                     if (clipText.isBlank()) {
-                                        Toast.makeText(context, "Clipboard is empty. Copy a chord sheet first!", Toast.LENGTH_SHORT).show()
+                                        Toast.makeText(context, "Clipboard is empty. Copy a chord sheet or use Find Chords (In-App)!", Toast.LENGTH_SHORT).show()
                                     } else {
                                         val converted = SmartChordConverter.autoConvertIfNeeded(clipText)
                                         val doc = ChordProParser.buildDocument(song.title, song.artist, song.musicalKey, capo, song.bpm, converted)
@@ -2821,6 +2921,27 @@ fun SongReaderScreen(
             parsed.lines.forEach { line -> ChordSheetLineView(line, palette, fontScale) { inspectedChord = it } }
             Spacer(Modifier.height(48.dp))
         }
+    }
+
+    if (showInAppFinder) {
+        InAppChordBrowserDialog(
+            songTitle = song.title,
+            artist = song.artist,
+            palette = palette,
+            onChordsExtracted = { converted ->
+                val doc = ChordProParser.buildDocument(song.title, song.artist, song.musicalKey, capo, song.bpm, converted)
+                val check = ChordProParser.parse(doc, 0, 0)
+                onUpdateSongMeta(song.copy(
+                    chordProContent = doc,
+                    sourceLabel = "In-App Auto-Converted",
+                    verifiedArrangement = check.unknownChords.isEmpty() && check.uniqueChords.isNotEmpty(),
+                    lastOpenedAt = System.currentTimeMillis()
+                ))
+                showInAppFinder = false
+                Toast.makeText(context, "Grabbed & saved ${check.uniqueChords.size} chords offline!", Toast.LENGTH_SHORT).show()
+            },
+            onDismiss = { showInAppFinder = false }
+        )
     }
 
     if (inspectedChord != null) {
@@ -2948,7 +3069,7 @@ fun FretCraftRootApp(db: SongbookDatabase, audioEngine: GuitarAudioEngine) {
     }
 
     MaterialTheme(colorScheme = colorScheme) {
-        Surface(color = palette.bgPrimary, modifier = Modifier.fillMaxSize()) {
+        Surface(color = palette.bgPrimary, modifier = Modifier.fillMaxSize().safeDrawingPadding()) {
             when {
                 isCreatingNew || editingSong != null -> {
                     SongEditorScreen(
@@ -3020,7 +3141,9 @@ class MainActivity : ComponentActivity() {
     external fun nativeBanner(): String
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        requestWindowFeature(Window.FEATURE_NO_TITLE)
         super.onCreate(savedInstanceState)
+        actionBar?.hide()
         db = SongbookDatabase(applicationContext)
         audioEngine = GuitarAudioEngine()
         setContent { FretCraftRootApp(db = db, audioEngine = audioEngine) }
