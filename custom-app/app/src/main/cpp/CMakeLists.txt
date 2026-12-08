@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22.1)
-project("pixelforgestudio_native")
+project("guitarsongbook_native")
 add_library(native_core SHARED native-lib.cpp)
 find_library(log-lib log)
 target_link_libraries(native_core ${log-lib})
