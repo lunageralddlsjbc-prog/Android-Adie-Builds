@@ -17,10 +17,6 @@ import android.media.MediaRecorder
 import android.net.Uri
 import android.os.Bundle
 import android.view.Window
-import android.webkit.WebChromeClient
-import android.webkit.WebResourceRequest
-import android.webkit.WebView
-import android.webkit.WebViewClient
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -64,14 +60,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.*
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
+import java.io.File
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
@@ -219,49 +214,23 @@ data class StudioPalette(
 
 fun studioPalette(dark: Boolean): StudioPalette = if (dark) {
     StudioPalette(
-        dark = true,
-        bgPrimary = Color(0xFF0B111A),
-        bgSurface = Color(0xFF121A26),
-        bgCard = Color(0xFF172130),
-        bgElevated = Color(0xFF1F2B3D),
-        accentPrimary = Color(0xFFF59E0B),
-        accentSoft = Color(0xFF2D220D),
-        accentSecondary = Color(0xFF38BDF8),
-        textPrimary = Color(0xFFF1F5F9),
-        textSecondary = Color(0xFF94A3B8),
-        textMuted = Color(0xFF64748B),
-        chordHighlight = Color(0xFFFBBF24),
-        chordUnknown = Color(0xFFF87171),
-        tunerGreen = Color(0xFF22C55E),
-        tunerWarn = Color(0xFFF59E0B),
-        tunerRed = Color(0xFFEF4444),
-        fretboardWood = Color(0xFF2B1E1A),
-        fretboardWire = Color(0xFF64748B),
-        divider = Color(0xFF233044),
-        onAccent = Color(0xFF0B111A)
+        dark = true, bgPrimary = Color(0xFF0B111A), bgSurface = Color(0xFF121A26),
+        bgCard = Color(0xFF172130), bgElevated = Color(0xFF1F2B3D), accentPrimary = Color(0xFFF59E0B),
+        accentSoft = Color(0xFF2D220D), accentSecondary = Color(0xFF38BDF8), textPrimary = Color(0xFFF1F5F9),
+        textSecondary = Color(0xFF94A3B8), textMuted = Color(0xFF64748B), chordHighlight = Color(0xFFFBBF24),
+        chordUnknown = Color(0xFFF87171), tunerGreen = Color(0xFF22C55E), tunerWarn = Color(0xFFF59E0B),
+        tunerRed = Color(0xFFEF4444), fretboardWood = Color(0xFF2B1E1A), fretboardWire = Color(0xFF64748B),
+        divider = Color(0xFF233044), onAccent = Color(0xFF0B111A)
     )
 } else {
     StudioPalette(
-        dark = false,
-        bgPrimary = Color(0xFFF5F7FA),
-        bgSurface = Color(0xFFFFFFFF),
-        bgCard = Color(0xFFFFFFFF),
-        bgElevated = Color(0xFFEDF1F7),
-        accentPrimary = Color(0xFFD97706),
-        accentSoft = Color(0xFFFEF3C7),
-        accentSecondary = Color(0xFF0EA5E9),
-        textPrimary = Color(0xFF0F172A),
-        textSecondary = Color(0xFF475569),
-        textMuted = Color(0xFF64748B),
-        chordHighlight = Color(0xFFB45309),
-        chordUnknown = Color(0xFFDC2626),
-        tunerGreen = Color(0xFF16A34A),
-        tunerWarn = Color(0xFFD97706),
-        tunerRed = Color(0xFFDC2626),
-        fretboardWood = Color(0xFF4E342E),
-        fretboardWire = Color(0xFF94A3B8),
-        divider = Color(0xFFE2E8F0),
-        onAccent = Color(0xFFFFFFFF)
+        dark = false, bgPrimary = Color(0xFFF5F7FA), bgSurface = Color(0xFFFFFFFF),
+        bgCard = Color(0xFFFFFFFF), bgElevated = Color(0xFFEDF1F7), accentPrimary = Color(0xFFD97706),
+        accentSoft = Color(0xFFFEF3C7), accentSecondary = Color(0xFF0EA5E9), textPrimary = Color(0xFF0F172A),
+        textSecondary = Color(0xFF475569), textMuted = Color(0xFF64748B), chordHighlight = Color(0xFFB45309),
+        chordUnknown = Color(0xFFDC2626), tunerGreen = Color(0xFF16A34A), tunerWarn = Color(0xFFD97706),
+        tunerRed = Color(0xFFDC2626), fretboardWood = Color(0xFF4E342E), fretboardWire = Color(0xFF94A3B8),
+        divider = Color(0xFFE2E8F0), onAccent = Color(0xFFFFFFFF)
     )
 }
 
@@ -419,6 +388,35 @@ object ChordEngine {
         "sus" -> "sus4"
         else -> q
     }
+
+    fun diatonicChordsForKey(key: String): List<String> {
+        val clean = key.trim()
+        val isMinor = clean.endsWith("m") && !clean.endsWith("dim")
+        val root = if (isMinor) clean.dropLast(1) else clean
+        val pc = noteToPitchClass(root).let { if (it < 0) 0 else it }
+        val flats = shouldPreferFlats(clean)
+        return if (isMinor) {
+            listOf(
+                pitchClassToName(pc, flats) + "m",
+                pitchClassToName(pc + 3, flats),
+                pitchClassToName(pc + 5, flats) + "m",
+                pitchClassToName(pc + 7, flats) + "m",
+                pitchClassToName(pc + 7, flats) + "7",
+                pitchClassToName(pc + 8, flats),
+                pitchClassToName(pc + 10, flats)
+            )
+        } else {
+            listOf(
+                pitchClassToName(pc, flats),
+                pitchClassToName(pc + 2, flats) + "m",
+                pitchClassToName(pc + 4, flats) + "m",
+                pitchClassToName(pc + 5, flats),
+                pitchClassToName(pc + 7, flats),
+                pitchClassToName(pc + 7, flats) + "7",
+                pitchClassToName(pc + 9, flats) + "m"
+            )
+        }
+    }
 }
 
 object ChordDictionary {
@@ -544,7 +542,7 @@ object ChordProParser {
 
     data class ChordPlacement(val charIndex: Int, val chord: String, val valid: Boolean, val verified: Boolean)
     enum class LineType { SECTION, LYRIC_WITH_CHORDS, EMPTY }
-    data class ParsedLine(val type: LineType, val text: String, val chords: List<ChordPlacement>)
+    data class ParsedLine(val type: LineType, val text: String, val chords: List<ChordPlacement>, val rawLineIndex: Int = -1)
 
     data class ParsedSong(
         var title: String = "",
@@ -557,16 +555,27 @@ object ChordProParser {
         val uniqueChords: LinkedHashSet<String> = linkedSetOf()
     )
 
-    fun parse(text: String, transposeSteps: Int, capoFret: Int): ParsedSong {
-        val out = ParsedSong()
+    fun parse(text: String, transposeSteps: Int, capoFret: Int, fallbackKey: String = "C"): ParsedSong {
+        val out = ParsedSong(key = fallbackKey.ifBlank { "C" })
         if (text.isBlank()) return out
-        var preferFlats = ChordEngine.shouldPreferFlats(out.key)
         val rawLines = text.replace("\r\n", "\n").split("\n")
 
+        // First scan key directive so flat/sharp spelling reflects the effective transposed+capo key
         for (line in rawLines) {
+            val dm = DIR.matcher(line.trim())
+            if (dm.matches()) {
+                val tag = (dm.group(1) ?: "").lowercase(Locale.US)
+                val valStr = (dm.group(2) ?: "").trim()
+                if (tag == "key" && valStr.isNotEmpty()) out.key = valStr
+            }
+        }
+        val effectivePlayKey = ChordEngine.applyKeyAndCapo(out.key, transposeSteps, capoFret, ChordEngine.shouldPreferFlats(out.key))
+        val preferFlats = ChordEngine.shouldPreferFlats(effectivePlayKey)
+
+        for ((lineIdx, line) in rawLines.withIndex()) {
             val t = line.trim()
             if (t.isEmpty()) {
-                out.lines.add(ParsedLine(LineType.EMPTY, "", emptyList()))
+                out.lines.add(ParsedLine(LineType.EMPTY, "", emptyList(), lineIdx))
                 continue
             }
             val dm = DIR.matcher(t)
@@ -576,11 +585,11 @@ object ChordProParser {
                 when (tag) {
                     "title", "t" -> out.title = valStr
                     "artist", "subtitle", "st" -> out.artist = valStr
-                    "key" -> { out.key = valStr; preferFlats = ChordEngine.shouldPreferFlats(valStr) }
+                    "key" -> out.key = valStr
                     "capo" -> valStr.toIntOrNull()?.let { out.capo = it.coerceIn(0, 11) }
                     "tempo", "bpm" -> valStr.toIntOrNull()?.let { out.bpm = it.coerceIn(40, 240) }
                     "comment", "c", "soc", "sov" -> if (valStr.isNotEmpty()) {
-                        out.lines.add(ParsedLine(LineType.SECTION, valStr, emptyList()))
+                        out.lines.add(ParsedLine(LineType.SECTION, valStr, emptyList(), lineIdx))
                     }
                 }
                 continue
@@ -589,7 +598,7 @@ object ChordProParser {
             if (t.startsWith("[") && t.endsWith("]") && t.indexOf(']', 1) == t.length - 1) {
                 val inner = t.substring(1, t.length - 1).trim()
                 if (!ChordEngine.isValidChord(inner)) {
-                    out.lines.add(ParsedLine(LineType.SECTION, inner, emptyList()))
+                    out.lines.add(ParsedLine(LineType.SECTION, inner, emptyList(), lineIdx))
                     continue
                 }
             }
@@ -612,9 +621,39 @@ object ChordProParser {
                 last = tm.end()
             }
             if (last < line.length) lyric.append(line, last, line.length)
-            out.lines.add(ParsedLine(LineType.LYRIC_WITH_CHORDS, lyric.toString(), placements))
+            out.lines.add(ParsedLine(LineType.LYRIC_WITH_CHORDS, lyric.toString(), placements, lineIdx))
         }
         return out
+    }
+
+    fun insertChordAtChar(chordProText: String, rawLineIndex: Int, visibleCharOffset: Int, chord: String): String {
+        val lines = chordProText.replace("\r\n", "\n").split("\n").toMutableList()
+        if (rawLineIndex !in lines.indices) return chordProText
+        val line = lines[rawLineIndex]
+        val sb = StringBuilder()
+        var visCount = 0
+        var inserted = false
+        var i = 0
+        while (i < line.length) {
+            if (line[i] == '[') {
+                val close = line.indexOf(']', i)
+                if (close > i) {
+                    sb.append(line, i, close + 1)
+                    i = close + 1
+                    continue
+                }
+            }
+            if (!inserted && visCount >= visibleCharOffset) {
+                sb.append("[").append(chord).append("]")
+                inserted = true
+            }
+            sb.append(line[i])
+            visCount++
+            i++
+        }
+        if (!inserted) sb.append("[").append(chord).append("]")
+        lines[rawLineIndex] = sb.toString()
+        return lines.joinToString("\n")
     }
 
     fun buildDocument(title: String, artist: String, key: String, capo: Int, bpm: Int, body: String): String {
@@ -651,60 +690,27 @@ object SmartChordConverter {
         while (i < lines.size) {
             val cur = lines[i]
             val trimmed = cur.trim()
-            if (trimmed.isEmpty()) {
-                out.add("")
-                i++
-                continue
-            }
-            if (SECTION_REGEX.matches(trimmed)) {
-                out.add("[${trimmed.removeSuffix(":").trim()}]")
-                i++
-                continue
-            }
+            if (trimmed.isEmpty()) { out.add(""); i++; continue }
+            if (SECTION_REGEX.matches(trimmed)) { out.add("[${trimmed.removeSuffix(":").trim()}]"); i++; continue }
             if (isChordLine(cur)) {
                 val next = lines.getOrNull(i + 1)
                 if (next != null && next.isNotBlank() && !isChordLine(next) && !SECTION_REGEX.matches(next.trim())) {
-                    out.add(mergeChordAndLyricLine(cur, next))
-                    i += 2
+                    out.add(mergeChordAndLyricLine(cur, next)); i += 2
                 } else {
-                    out.add(formatStandaloneChordLine(cur))
-                    i++
+                    out.add(formatStandaloneChordLine(cur)); i++
                 }
             } else {
-                out.add(cur)
-                i++
+                out.add(cur); i++
             }
         }
         return out.joinToString("\n")
-    }
-
-    fun extractFromWebText(rawPageText: String): String {
-        if (rawPageText.isBlank()) return ""
-        val lines = rawPageText.replace("\t", "    ").replace("\r\n", "\n").split("\n")
-        val chordIndices = mutableListOf<Int>()
-        for (idx in lines.indices) {
-            val l = lines[idx]
-            if (isChordLine(l) || BRACKETED_CHORD.containsMatchIn(l)) {
-                chordIndices.add(idx)
-            }
-        }
-        if (chordIndices.size < 2) return ""
-        val start = max(0, chordIndices.first() - 2)
-        val end = min(lines.lastIndex, chordIndices.last() + 3)
-        val junk = listOf("cookie", "privacy policy", "sign in", "log in", "subscribe", "advertisement", "autoscroll", "font size", "simplify chords", "transpose")
-        val filtered = (start..end).map { lines[it] }.filter { line ->
-            val low = line.trim().lowercase(Locale.US)
-            junk.none { low.contains(it) }
-        }
-        return autoConvertIfNeeded(filtered.joinToString("\n"))
     }
 
     private fun isChordLine(line: String): Boolean {
         val trimmed = line.trim()
         if (trimmed.isEmpty()) return false
         val tokens = trimmed.split(Regex("\\s+"))
-        var chordCount = 0
-        var nonIgnored = 0
+        var chordCount = 0; var nonIgnored = 0
         for (rawTok in tokens) {
             val tok = rawTok.trim(',', '|', '/', '-', '*', '(', ')')
             if (tok.isEmpty() || tok.equals("N.C.", true) || Regex("^x\\d+$", RegexOption.IGNORE_CASE).matches(tok)) continue
@@ -733,9 +739,7 @@ object SmartChordConverter {
         val sb = StringBuilder(lyricLine)
         val maxIdx = chordMatches.maxOf { it.first }
         while (sb.length < maxIdx) sb.append(' ')
-        for ((idx, chord) in chordMatches.asReversed()) {
-            sb.insert(idx.coerceIn(0, sb.length), "[$chord]")
-        }
+        for ((idx, chord) in chordMatches.asReversed()) sb.insert(idx.coerceIn(0, sb.length), "[$chord]")
         return sb.toString()
     }
 }
@@ -798,9 +802,34 @@ object ScaleTheoryEngine {
 }
 
 // ============================================================================
-// 4. SQLITE OFFLINE SONGBOOK DATABASE
+// 4. SQLITE OFFLINE SONGBOOK DATABASE + STORAGE CLEANER
 // ============================================================================
-class SongbookDatabase(context: Context) : SQLiteOpenHelper(context, "fretcraft_studio.db", null, 1) {
+object StorageCleaner {
+    fun trimAppStorage(context: Context): Long {
+        fun deleteDirContents(dir: File?) {
+            if (dir == null || !dir.exists()) return
+            dir.listFiles()?.forEach { child ->
+                try { child.deleteRecursively() } catch (_: Throwable) { }
+            }
+        }
+        deleteDirContents(context.cacheDir)
+        deleteDirContents(context.codeCacheDir)
+        // Remove leftover Chromium WebView storage so size stops growing
+        val webViewDir = File(context.dataDir, "app_webview")
+        if (webViewDir.exists()) {
+            try { webViewDir.deleteRecursively() } catch (_: Throwable) { }
+        }
+        return getDatabaseSizeBytes(context)
+    }
+
+    fun getDatabaseSizeBytes(context: Context): Long {
+        val dbFile = context.getDatabasePath("fretcraft_studio.db")
+        val walFile = File(dbFile.path + "-wal")
+        return (if (dbFile.exists()) dbFile.length() else 0L) + (if (walFile.exists()) walFile.length() else 0L)
+    }
+}
+
+class SongbookDatabase(context: Context) : SQLiteOpenHelper(context, "fretcraft_studio.db", null, 2) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("""
@@ -830,63 +859,58 @@ class SongbookDatabase(context: Context) : SQLiteOpenHelper(context, "fretcraft_
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        db.execSQL("DROP TABLE IF EXISTS playlist_songs")
-        db.execSQL("DROP TABLE IF EXISTS playlists")
-        db.execSQL("DROP TABLE IF EXISTS songs")
-        db.execSQL("DROP TABLE IF EXISTS app_prefs")
-        onCreate(db)
+        if (oldVersion < 2) {
+            seedAdditionalPublicDomainSongs(db)
+        }
     }
 
     private fun seedVerifiedStarterSongs(db: SQLiteDatabase) {
+        seedAdditionalPublicDomainSongs(db)
+    }
+
+    private fun seedAdditionalPublicDomainSongs(db: SQLiteDatabase) {
         val now = System.currentTimeMillis()
         val starters = listOf(
-            Song(
-                catalogSourceId = "pd_amazing_grace", title = "Amazing Grace", artist = "John Newton (Traditional)",
-                album = "Public Domain Hymns", genre = "Folk / Acoustic", musicalKey = "G", bpm = 84,
-                sourceLabel = "Public Domain (Verified)", verifiedArrangement = true, favorite = true,
-                chordProContent = "{title: Amazing Grace}\n{artist: John Newton (Traditional)}\n{key: G}\n{tempo: 84}\n\n[Verse 1]\nA[G]mazing [G7]grace how [C]sweet the [G]sound\nThat saved a [Em]wretch like [D]me [D7]\nI [G]once was [G7]lost but [C]now am [G]found\nWas blind but [Em]now [D]I [G]see\n\n[Verse 2]\n'Twas [G]grace that [G7]taught my [C]heart to [G]fear\nAnd grace my [Em]fears re[D]lieved [D7]\nHow [G]precious [G7]did that [C]grace ap[G]pear\nThe hour I [Em]first [D]be[G]lieved"
-            ),
-            Song(
-                catalogSourceId = "pd_rising_sun", title = "House of the Rising Sun", artist = "Traditional American Folk",
-                album = "Public Domain Folk", genre = "Folk Blues", musicalKey = "Am", bpm = 78,
-                sourceLabel = "Public Domain (Verified)", verifiedArrangement = true, favorite = true,
-                chordProContent = "{title: House of the Rising Sun}\n{artist: Traditional American Folk}\n{key: Am}\n{tempo: 78}\n\n[Verse 1]\nThere [Am]is a [C]house in [D]New Or[F]leans\nThey [Am]call the [C]Rising [E]Sun [E7]\nAnd it's [Am]been the [C]ruin of [D]many a poor [F]boy\nAnd [Am]God I [E7]know I'm [Am]one"
-            ),
-            Song(
-                catalogSourceId = "pd_scarborough_fair", title = "Scarborough Fair", artist = "Traditional English Ballad",
-                album = "Public Domain Ballads", genre = "Celtic / Folk", musicalKey = "Dm", bpm = 92,
-                sourceLabel = "Public Domain (Verified)", verifiedArrangement = true,
-                chordProContent = "{title: Scarborough Fair}\n{artist: Traditional English Ballad}\n{key: Dm}\n{tempo: 92}\n\n[Verse 1]\nAre you [Dm]going to [C]Scarborough [Dm]Fair?\n[F]Parsley, [Dm]sage, rose[G]mary and [Dm]thyme\nRe[F]member me to [C]one who lives [Dm]there\nShe once [C]was a true [Dm]love of mine"
-            ),
-            Song(
-                catalogSourceId = "pd_greensleeves", title = "Greensleeves", artist = "Traditional 16th Century",
-                album = "Public Domain Classics", genre = "Classical / Acoustic", musicalKey = "Am", bpm = 90,
-                sourceLabel = "Public Domain (Verified)", verifiedArrangement = true,
-                chordProContent = "{title: Greensleeves}\n{artist: Traditional 16th Century}\n{key: Am}\n{tempo: 90}\n\n[Verse 1]\nA[Am]las, my [G]love, you [F]do me [E7]wrong\nTo [Am]cast me [C]off dis[G]courteously\nFor [Am]I have [G]loved you [F]oh so [E7]long\nDe[Am]lighting [E7]in your [Am]company\n\n[Chorus]\n[C]Greensleeves was [G]all my joy\n[Am]Greensleeves was [E7]my delight\n[C]Greensleeves was my [G]heart of gold\nAnd [Am]who but my [E7]Lady [Am]Greensleeves"
-            ),
-            Song(
-                catalogSourceId = "pd_auld_lang_syne", title = "Auld Lang Syne", artist = "Robert Burns (Traditional)",
-                album = "Scottish Folk", genre = "Folk", musicalKey = "F", bpm = 88,
-                sourceLabel = "Public Domain (Verified)", verifiedArrangement = true,
-                chordProContent = "{title: Auld Lang Syne}\n{artist: Robert Burns (Traditional)}\n{key: F}\n{tempo: 88}\n\n[Verse 1]\nShould [F]auld acquaintance [C]be forgot\nAnd [Dm]never brought to [Bb]mind?\nShould [F]auld acquaintance [C]be forgot\nAnd [Dm]auld [Bb]lang [F]syne?\n\n[Chorus]\nFor [F]auld lang [C]syne, my dear\nFor [Dm]auld lang [Bb]syne\nWe'll [F]tak' a cup o' [C]kindness yet\nFor [Dm]auld [Bb]lang [F]syne"
-            ),
-            Song(
-                catalogSourceId = "pd_danny_boy", title = "Danny Boy", artist = "Frederic Weatherly (Traditional)",
-                album = "Irish Ballads", genre = "Celtic / Ballad", musicalKey = "C", bpm = 72,
-                sourceLabel = "Public Domain (Verified)", verifiedArrangement = true,
-                chordProContent = "{title: Danny Boy}\n{artist: Frederic Weatherly (Traditional)}\n{key: C}\n{tempo: 72}\n\n[Verse 1]\nOh Danny [C]boy, the pipes, the pipes are [F]calling\nFrom glen to [C]glen, and down the mountain [G]side [G7]\nThe summer's [C]gone, and all the roses [F]falling\n'Tis you, 'tis [C]you must [G7]go and I must [C]bide"
-            )
+            Song(catalogSourceId = "pd_amazing_grace", title = "Amazing Grace", artist = "John Newton (Traditional)", album = "Public Domain Hymns", genre = "Folk / Acoustic", musicalKey = "G", bpm = 84, sourceLabel = "Public Domain (Verified)", verifiedArrangement = true, favorite = true,
+                chordProContent = "{title: Amazing Grace}\n{artist: John Newton (Traditional)}\n{key: G}\n{tempo: 84}\n\n[Verse 1]\nA[G]mazing [G7]grace how [C]sweet the [G]sound\nThat saved a [Em]wretch like [D]me [D7]\nI [G]once was [G7]lost but [C]now am [G]found\nWas blind but [Em]now [D]I [G]see\n\n[Verse 2]\n'Twas [G]grace that [G7]taught my [C]heart to [G]fear\nAnd grace my [Em]fears re[D]lieved [D7]\nHow [G]precious [G7]did that [C]grace ap[G]pear\nThe hour I [Em]first [D]be[G]lieved"),
+            Song(catalogSourceId = "pd_rising_sun", title = "House of the Rising Sun", artist = "Traditional American Folk", album = "Public Domain Folk", genre = "Folk Blues", musicalKey = "Am", bpm = 78, sourceLabel = "Public Domain (Verified)", verifiedArrangement = true, favorite = true,
+                chordProContent = "{title: House of the Rising Sun}\n{artist: Traditional American Folk}\n{key: Am}\n{tempo: 78}\n\n[Verse 1]\nThere [Am]is a [C]house in [D]New Or[F]leans\nThey [Am]call the [C]Rising [E]Sun [E7]\nAnd it's [Am]been the [C]ruin of [D]many a poor [F]boy\nAnd [Am]God I [E7]know I'm [Am]one"),
+            Song(catalogSourceId = "pd_scarborough_fair", title = "Scarborough Fair", artist = "Traditional English Ballad", album = "Public Domain Ballads", genre = "Celtic / Folk", musicalKey = "Dm", bpm = 92, sourceLabel = "Public Domain (Verified)", verifiedArrangement = true,
+                chordProContent = "{title: Scarborough Fair}\n{artist: Traditional English Ballad}\n{key: Dm}\n{tempo: 92}\n\n[Verse 1]\nAre you [Dm]going to [C]Scarborough [Dm]Fair?\n[F]Parsley, [Dm]sage, rose[G]mary and [Dm]thyme\nRe[F]member me to [C]one who lives [Dm]there\nShe once [C]was a true [Dm]love of mine"),
+            Song(catalogSourceId = "pd_greensleeves", title = "Greensleeves", artist = "Traditional 16th Century", album = "Public Domain Classics", genre = "Classical / Acoustic", musicalKey = "Am", bpm = 90, sourceLabel = "Public Domain (Verified)", verifiedArrangement = true,
+                chordProContent = "{title: Greensleeves}\n{artist: Traditional 16th Century}\n{key: Am}\n{tempo: 90}\n\n[Verse 1]\nA[Am]las, my [G]love, you [F]do me [E7]wrong\nTo [Am]cast me [C]off dis[G]courteously\nFor [Am]I have [G]loved you [F]oh so [E7]long\nDe[Am]lighting [E7]in your [Am]company\n\n[Chorus]\n[C]Greensleeves was [G]all my joy\n[Am]Greensleeves was [E7]my delight\n[C]Greensleeves was my [G]heart of gold\nAnd [Am]who but my [E7]Lady [Am]Greensleeves"),
+            Song(catalogSourceId = "pd_auld_lang_syne", title = "Auld Lang Syne", artist = "Robert Burns (Traditional)", album = "Scottish Folk", genre = "Folk", musicalKey = "F", bpm = 88, sourceLabel = "Public Domain (Verified)", verifiedArrangement = true,
+                chordProContent = "{title: Auld Lang Syne}\n{artist: Robert Burns (Traditional)}\n{key: F}\n{tempo: 88}\n\n[Verse 1]\nShould [F]auld acquaintance [C]be forgot\nAnd [Dm]never brought to [Bb]mind?\nShould [F]auld acquaintance [C]be forgot\nAnd [Dm]auld [Bb]lang [F]syne?\n\n[Chorus]\nFor [F]auld lang [C]syne, my dear\nFor [Dm]auld lang [Bb]syne\nWe'll [F]tak' a cup o' [C]kindness yet\nFor [Dm]auld [Bb]lang [F]syne"),
+            Song(catalogSourceId = "pd_danny_boy", title = "Danny Boy", artist = "Frederic Weatherly (Traditional)", album = "Irish Ballads", genre = "Celtic / Ballad", musicalKey = "C", bpm = 72, sourceLabel = "Public Domain (Verified)", verifiedArrangement = true,
+                chordProContent = "{title: Danny Boy}\n{artist: Frederic Weatherly (Traditional)}\n{key: C}\n{tempo: 72}\n\n[Verse 1]\nOh Danny [C]boy, the pipes, the pipes are [F]calling\nFrom glen to [C]glen, and down the mountain [G]side [G7]\nThe summer's [C]gone, and all the roses [F]falling\n'Tis you, 'tis [C]you must [G7]go and I must [C]bide"),
+            Song(catalogSourceId = "pd_red_river_valley", title = "Red River Valley", artist = "Traditional Western Folk", album = "Public Domain Folk", genre = "Country / Folk", musicalKey = "G", bpm = 96, sourceLabel = "Public Domain (Verified)", verifiedArrangement = true,
+                chordProContent = "{title: Red River Valley}\n{artist: Traditional Western Folk}\n{key: G}\n{tempo: 96}\n\n[Verse 1]\nFrom this [G]valley they say you are [D7]going\nWe will [G]miss your bright eyes and sweet [C]smile\nFor they [D7]say you are taking the [G]sunshine\nThat has [D7]brightened our pathway a[G]while"),
+            Song(catalogSourceId = "pd_banks_of_ohio", title = "Banks of the Ohio", artist = "Traditional Folk Ballad", album = "Public Domain Folk", genre = "Bluegrass / Folk", musicalKey = "G", bpm = 104, sourceLabel = "Public Domain (Verified)", verifiedArrangement = true,
+                chordProContent = "{title: Banks of the Ohio}\n{artist: Traditional Folk Ballad}\n{key: G}\n{tempo: 104}\n\n[Verse 1]\nI asked my [G]love to take a [D7]walk\nTo take a walk, just a little [G]walk\nDown beside where the waters [C]flow\nDown by the [G]banks of the [D7]Ohi[G]o"),
+            Song(catalogSourceId = "pd_whiskey_in_the_jar", title = "Whiskey in the Jar", artist = "Traditional Irish Folk", album = "Irish Pub Classics", genre = "Celtic / Folk", musicalKey = "G", bpm = 124, sourceLabel = "Public Domain (Verified)", verifiedArrangement = true,
+                chordProContent = "{title: Whiskey in the Jar}\n{artist: Traditional Irish Folk}\n{key: G}\n{tempo: 124}\n\n[Verse 1]\nAs [G]I was going over the [Em]Cork and Kerry mountains\nI [C]saw Captain Farrell and his [G]money he was counting\nI [G]first produced my pistol and [Em]then produced my rapier\nI [C]said stand and deliver or the [G]devil he may take ya\n\n[Chorus]\n[D]Musha ring dum-a-do dum-a-da\n[C]Whack fol the daddy-o, [G]whack fol the daddy-o\nThere's [D]whiskey in the [G]jar"),
+            Song(catalogSourceId = "pd_shenandoah", title = "Shenandoah", artist = "Traditional American Sea Shanty", album = "Public Domain Classics", genre = "Folk", musicalKey = "C", bpm = 76, sourceLabel = "Public Domain (Verified)", verifiedArrangement = true,
+                chordProContent = "{title: Shenandoah}\n{artist: Traditional American Sea Shanty}\n{key: C}\n{tempo: 76}\n\n[Verse 1]\nOh [C]Shenan[Am]doah, I [F]long to [C]see you\nA[Am]way, you [G]rolling [C]river\nOh [C]Shenan[Em]doah, I [F]long to [C]hear you\nA[G7]way, we're [C]bound a[F]way\nAcross the [C]wide Mis[G7]sou[C]ri"),
+            Song(catalogSourceId = "pd_midnight_special", title = "The Midnight Special", artist = "Traditional Blues / Lead Belly", album = "Public Domain Blues", genre = "Folk Blues", musicalKey = "D", bpm = 112, sourceLabel = "Public Domain (Verified)", verifiedArrangement = true,
+                chordProContent = "{title: The Midnight Special}\n{artist: Traditional Blues / Lead Belly}\n{key: D}\n{tempo: 112}\n\n[Chorus]\nLet the [D]Midnight [G]Special shine a [D]light on me\nLet the [A7]Midnight Special shine an ever-loving [D]light on me"),
+            Song(catalogSourceId = "pd_silent_night", title = "Silent Night", artist = "Franz Xaver Gruber (Traditional)", album = "Public Domain Carols", genre = "Acoustic / Holiday", musicalKey = "C", bpm = 68, sourceLabel = "Public Domain (Verified)", verifiedArrangement = true,
+                chordProContent = "{title: Silent Night}\n{artist: Franz Xaver Gruber (Traditional)}\n{key: C}\n{tempo: 68}\n\n[Verse 1]\n[C]Silent night, holy night\n[G7]All is calm, [C]all is bright\n[F]Round yon virgin [C]mother and child\n[F]Holy infant so [C]tender and mild\n[G7]Sleep in heavenly [C]peace\n[G7]Sleep in heavenly [C]peace"),
+            Song(catalogSourceId = "pd_will_circle_be_unbroken", title = "Will the Circle Be Unbroken", artist = "Ada R. Habershon (Traditional)", album = "Public Domain Gospel", genre = "Country / Gospel", musicalKey = "G", bpm = 108, sourceLabel = "Public Domain (Verified)", verifiedArrangement = true,
+                chordProContent = "{title: Will the Circle Be Unbroken}\n{artist: Ada R. Habershon (Traditional)}\n{key: G}\n{tempo: 108}\n\n[Chorus]\nWill the [G]circle be unbroken\nBy and [C]by, Lord, by and [G]by\nThere's a better home a-waiting\nIn the [D7]sky, Lord, in the [G]sky")
         )
         for ((idx, s) in starters.withIndex()) {
-            val cv = ContentValues().apply {
-                put("catalog_source_id", s.catalogSourceId); put("title", s.title); put("artist", s.artist)
-                put("album", s.album); put("genre", s.genre); put("musical_key", s.musicalKey)
-                put("capo", s.capo); put("bpm", s.bpm); put("chordpro_content", s.chordProContent)
-                put("source_label", s.sourceLabel); put("verified_arrangement", 1)
-                put("favorite", if (s.favorite) 1 else 0)
-                put("created_at", now - idx * 1000L); put("last_opened_at", now - idx * 1000L)
+            db.rawQuery("SELECT id FROM songs WHERE catalog_source_id = ? LIMIT 1", arrayOf(s.catalogSourceId)).use { c ->
+                if (c.moveToFirst()) return@use
+                val cv = ContentValues().apply {
+                    put("catalog_source_id", s.catalogSourceId); put("title", s.title); put("artist", s.artist)
+                    put("album", s.album); put("genre", s.genre); put("musical_key", s.musicalKey)
+                    put("capo", s.capo); put("bpm", s.bpm); put("chordpro_content", s.chordProContent)
+                    put("source_label", s.sourceLabel); put("verified_arrangement", 1)
+                    put("favorite", if (s.favorite) 1 else 0)
+                    put("created_at", now - idx * 1000L); put("last_opened_at", now - idx * 1000L)
+                }
+                db.insert("songs", null, cv)
             }
-            db.insert("songs", null, cv)
         }
     }
 
@@ -967,7 +991,7 @@ class SongbookDatabase(context: Context) : SQLiteOpenHelper(context, "fretcraft_
     }
 
     fun saveSong(song: Song): Long {
-        val parsed = ChordProParser.parse(song.chordProContent, 0, 0)
+        val parsed = ChordProParser.parse(song.chordProContent, 0, 0, song.musicalKey)
         val cv = ContentValues().apply {
             put("catalog_source_id", song.catalogSourceId); put("title", song.title.trim())
             put("artist", song.artist.trim()); put("album", song.album.trim())
@@ -1112,7 +1136,7 @@ class SongbookDatabase(context: Context) : SQLiteOpenHelper(context, "fretcraft_
 }
 
 // ============================================================================
-// 5. REAL 1M+ EXPANDABLE MUSIC CATALOG CLIENT (MusicBrainz + iTunes + LRCLIB)
+// 5. REAL 1M+ EXPANDABLE MUSIC CATALOG + DIRECT CHORD LOOKUP (NO BROWSER)
 // ============================================================================
 object CatalogClient {
     data class SearchResponse(
@@ -1148,6 +1172,54 @@ object CatalogClient {
         try {
             JSONObject(httpGetJson("https://musicbrainz.org/ws/2/recording/?query=guitar&fmt=json&limit=1")).optLong("count", 0L)
         } catch (_: Throwable) { 0L }
+    }
+
+    suspend fun tryFetchDirectAuthorizedChords(title: String, artist: String, existingLyrics: String): String? = withContext(Dispatchers.IO) {
+        // 1. Check StartJamming public canonical Songbook API (zero browser, zero API key)
+        try {
+            val q = URLEncoder.encode(title.trim(), "UTF-8")
+            val searchStr = httpGetJson("https://www.startjamming.com/api/songs/search?for=agent&q=$q&limit=5")
+            val results = JSONObject(searchStr).optJSONArray("results") ?: JSONArray()
+            for (i in 0 until results.length()) {
+                val item = results.getJSONObject(i)
+                val rTitle = item.optString("title", "")
+                val id = item.optString("id", "")
+                if (id.isNotBlank() && rTitle.equals(title.trim(), ignoreCase = true)) {
+                    val fullJson = JSONObject(httpGetJson("https://www.startjamming.com/api/songs/$id/full?for=agent"))
+                    val key = fullJson.optString("key", "G").ifBlank { "G" }
+                    val lyrics = fullJson.optString("lyrics", existingLyrics).trim()
+                    val sections = fullJson.optJSONArray("sections")
+                    val chordSummary = StringBuilder()
+                    if (sections != null) {
+                        for (sIdx in 0 until sections.length()) {
+                            val sec = sections.getJSONObject(sIdx)
+                            val secName = sec.optString("name", "Section")
+                            val chords = sec.optString("standard_chords", sec.optString("chords", "")).trim()
+                            if (chords.isNotEmpty()) {
+                                val tokens = chords.split(Regex("\\s+")).filter { it != "/" && it != "-" && it != "—" && ChordEngine.isValidChord(it) }
+                                if (tokens.isNotEmpty()) {
+                                    chordSummary.append("[").append(secName).append("]\n")
+                                    chordSummary.append(tokens.joinToString("   ") { "[$it]" }).append("\n\n")
+                                }
+                            }
+                        }
+                    }
+                    if (chordSummary.isNotEmpty()) {
+                        return@withContext buildString {
+                            append("{title: ").append(title).append("}\n")
+                            append("{artist: ").append(artist).append("}\n")
+                            append("{key: ").append(key).append("}\n")
+                            append("{tempo: 100}\n\n")
+                            append(chordSummary.toString())
+                            if (lyrics.isNotEmpty()) {
+                                append("[Lyrics]\n").append(lyrics)
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (_: Throwable) { }
+        null
     }
 
     suspend fun searchCatalog(query: String, searchMode: String, db: SongbookDatabase): SearchResponse = withContext(Dispatchers.IO) {
@@ -1258,12 +1330,17 @@ object CatalogClient {
             } catch (_: Throwable) { }
         }
 
+        val directChords = tryFetchDirectAuthorizedChords(entry.title, entry.artist, authorizedLyrics)
+        if (directChords != null) {
+            return@withContext db.saveOrUpdateFromCatalog(entry, directChords, verified = true)
+        }
+
         val doc = buildString {
             append("{title: ").append(entry.title).append("}\n")
             append("{artist: ").append(entry.artist).append("}\n")
             append("{key: C}\n{tempo: 100}\n\n")
             if (authorizedLyrics.isNotEmpty()) append(authorizedLyrics)
-            else append("[Verse 1]\nLyrics not returned by lyrics API.\nTap 'Find Chords (In-App)' or 'Edit' to attach a chord sheet.")
+            else append("[Verse 1]\nLyrics not returned by lyrics API.\nTap 'Add Chords' or 'Edit' to attach chords offline.")
         }
         db.saveOrUpdateFromCatalog(entry, doc, verified = false)
     }
@@ -1706,7 +1783,14 @@ fun TunerGaugeCanvas(reading: PitchReading, palette: StudioPalette, modifier: Mo
 }
 
 @Composable
-fun ChordSheetLineView(line: ChordProParser.ParsedLine, palette: StudioPalette, fontScale: Float, onChordClick: (String) -> Unit) {
+fun ChordSheetLineView(
+    line: ChordProParser.ParsedLine,
+    palette: StudioPalette,
+    fontScale: Float,
+    taggingMode: Boolean = false,
+    onChordClick: (String) -> Unit,
+    onLyricCharTap: ((Int, Int) -> Unit)? = null
+) {
     when (line.type) {
         ChordProParser.LineType.EMPTY -> Spacer(Modifier.height(10.dp))
         ChordProParser.LineType.SECTION -> {
@@ -1742,7 +1826,26 @@ fun ChordSheetLineView(line: ChordProParser.ParsedLine, palette: StudioPalette, 
                     )
                 }
                 if (line.text.isNotEmpty()) {
-                    Text(line.text, color = palette.textPrimary, fontFamily = FontFamily.Monospace, fontSize = (14 * fontScale).sp, lineHeight = (20 * fontScale).sp)
+                    var textLayout by remember { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
+                    Text(
+                        text = line.text,
+                        color = if (taggingMode) palette.accentSecondary else palette.textPrimary,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = (14 * fontScale).sp,
+                        lineHeight = (20 * fontScale).sp,
+                        onTextLayout = { textLayout = it },
+                        modifier = if (taggingMode && onLyricCharTap != null && line.rawLineIndex >= 0) {
+                            Modifier
+                                .fillMaxWidth()
+                                .background(palette.accentSecondary.copy(alpha = 0.06f), RoundedCornerShape(4.dp))
+                                .pointerInput(line.rawLineIndex, line.text) {
+                                    detectTapGestures { offset ->
+                                        val charIdx = textLayout?.getOffsetForPosition(offset) ?: 0
+                                        onLyricCharTap(line.rawLineIndex, charIdx)
+                                    }
+                                }
+                        } else Modifier
+                    )
                 }
             }
         }
@@ -1928,7 +2031,7 @@ fun HomeDashboardScreen(
         }
 
         item { Text("Recent & Offline Songbook", color = palette.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold) }
-        items(songs.take(10), key = { it.id }) { s ->
+        items(songs.take(15), key = { it.id }) { s ->
             SongListItemCard(s, palette, onOpen = { onOpenSong(s) }, onToggleFav = { onToggleFav(s) })
         }
     }
@@ -2535,7 +2638,7 @@ fun StudioScreen(
 }
 
 // ============================================================================
-// 13. SETTINGS SCREEN (Theme, Left-Handed, A4 Calibration, Backup & Restore)
+// 13. SETTINGS SCREEN (Theme, Left-Handed, Calibration, Storage Cleaner, Backup)
 // ============================================================================
 @Composable
 fun SettingsScreen(
@@ -2547,6 +2650,7 @@ fun SettingsScreen(
     onLibraryRestored: () -> Unit
 ) {
     val context = LocalContext.current
+    var dbSizeBytes by remember { mutableLongStateOf(StorageCleaner.getDatabaseSizeBytes(context)) }
 
     val exportBackupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri: Uri? ->
         if (uri != null) {
@@ -2564,6 +2668,7 @@ fun SettingsScreen(
             try {
                 val json = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: ""
                 val count = db.importBackupJson(json)
+                dbSizeBytes = StorageCleaner.getDatabaseSizeBytes(context)
                 onLibraryRestored()
                 Toast.makeText(context, "Restored $count songs from backup!", Toast.LENGTH_SHORT).show()
             } catch (t: Throwable) {
@@ -2610,8 +2715,17 @@ fun SettingsScreen(
 
         Card(colors = CardDefaults.cardColors(containerColor = palette.bgCard), border = BorderStroke(1.dp, palette.divider), shape = RoundedCornerShape(16.dp)) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Backup & Restore Offline Library", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                Text("Currently storing $songsCount permanent offline songs in SQLite.", color = palette.textSecondary, fontSize = 13.sp)
+                Text("Storage, Backup & Restore", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                Text(
+                    String.format(Locale.US, "%d offline songs • Database size: %.2f MB (Cache auto-cleaned)", songsCount, dbSizeBytes / (1024.0 * 1024.0)),
+                    color = palette.textSecondary, fontSize = 13.sp
+                )
+                OutlinedButton(onClick = {
+                    dbSizeBytes = StorageCleaner.trimAppStorage(context)
+                    Toast.makeText(context, "Cache & leftover WebView files cleared!", Toast.LENGTH_SHORT).show()
+                }, modifier = Modifier.fillMaxWidth()) {
+                    Text("Clear Cache Now", color = palette.tunerGreen, fontWeight = FontWeight.Bold)
+                }
                 Button(onClick = { exportBackupLauncher.launch("FretCraft_Backup.json") }, colors = ButtonDefaults.buttonColors(containerColor = palette.accentPrimary, contentColor = palette.onAccent), modifier = Modifier.fillMaxWidth()) {
                     Text("Export Full Backup (.json)", fontWeight = FontWeight.Bold)
                 }
@@ -2628,115 +2742,15 @@ fun SettingsScreen(
                     text = if (NativeAudioBridge.isNativeActive()) "Native C++17 DSP: YIN Tuner & Karplus-Strong Active" else "Kotlin DSP Fallback Active",
                     color = palette.tunerGreen, fontSize = 13.sp
                 )
-                Text("Catalog APIs: MusicBrainz + iTunes + LRCLIB (HTTPS)", color = palette.textSecondary, fontSize = 12.sp)
+                Text("Catalog APIs: MusicBrainz + iTunes + LRCLIB + StartJamming (HTTPS)", color = palette.textSecondary, fontSize = 12.sp)
             }
         }
     }
 }
 
 // ============================================================================
-// 14. IN-APP CHORD BROWSER + SONG READER SCREEN
+// 14. SONG READER SCREEN (Live Key + Capo, Direct API Find Chords, 1-Tap Tagger)
 // ============================================================================
-@Composable
-fun InAppChordBrowserDialog(
-    songTitle: String,
-    artist: String,
-    palette: StudioPalette,
-    onChordsExtracted: (String) -> Unit,
-    onDismiss: () -> Unit
-) {
-    val context = LocalContext.current
-    val searchUrl = remember(songTitle, artist) {
-        val q = URLEncoder.encode("$songTitle $artist guitar chords", "UTF-8")
-        "https://duckduckgo.com/?q=$q"
-    }
-    var pageTitle by remember { mutableStateOf("In-App Chord Finder") }
-    var progress by remember { mutableIntStateOf(0) }
-    var webViewRef by remember { mutableStateOf<WebView?>(null) }
-
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        Surface(color = palette.bgPrimary, modifier = Modifier.fillMaxSize().safeDrawingPadding()) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                Surface(color = palette.bgSurface, border = BorderStroke(1.dp, palette.divider)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        TextButton(onClick = onDismiss) { Text("Close", color = palette.tunerRed, fontWeight = FontWeight.Bold) }
-                        Text(pageTitle, color = palette.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(horizontal = 6.dp))
-                        TextButton(onClick = { if (webViewRef?.canGoBack() == true) webViewRef?.goBack() }) { Text("←", color = palette.textPrimary, fontSize = 18.sp) }
-                        TextButton(onClick = { webViewRef?.reload() }) { Text("↻", color = palette.accentSecondary, fontSize = 18.sp) }
-                    }
-                }
-
-                if (progress in 1..99) {
-                    LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth(), color = palette.accentPrimary)
-                }
-
-                AndroidView(
-                    factory = { ctx ->
-                        WebView(ctx).apply {
-                            settings.javaScriptEnabled = true
-                            settings.domStorageEnabled = true
-                            settings.builtInZoomControls = true
-                            settings.displayZoomControls = false
-                            webChromeClient = object : WebChromeClient() {
-                                override fun onProgressChanged(view: WebView?, newProgress: Int) { progress = newProgress }
-                                override fun onReceivedTitle(view: WebView?, title: String?) { if (!title.isNullOrBlank()) pageTitle = title }
-                            }
-                            webViewClient = object : WebViewClient() {
-                                override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                                    val url = request?.url?.toString() ?: return true
-                                    return !(url.startsWith("https://") || url.startsWith("http://"))
-                                }
-                            }
-                            loadUrl(searchUrl)
-                            webViewRef = this
-                        }
-                    },
-                    modifier = Modifier.weight(1f).fillMaxWidth()
-                )
-
-                Surface(color = palette.bgSurface, border = BorderStroke(1.dp, palette.divider)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Open any chord chart above, then tap:", color = palette.textSecondary, fontSize = 11.sp, modifier = Modifier.weight(1f))
-                        Button(
-                            onClick = {
-                                val wv = webViewRef ?: return@Button
-                                val js = """
-                                    (function(){
-                                      var pres = Array.from(document.querySelectorAll('pre'));
-                                      var best = pres.sort(function(a,b){ return b.innerText.length - a.innerText.length; })[0];
-                                      if (best && best.innerText.trim().length > 40) return best.innerText;
-                                      return document.body ? document.body.innerText : '';
-                                    })()
-                                """.trimIndent()
-                                wv.evaluateJavascript(js) { raw ->
-                                    val decoded = try { JSONArray("[$raw]").optString(0, "") } catch (_: Throwable) { "" }
-                                    val extracted = SmartChordConverter.extractFromWebText(decoded)
-                                    if (extracted.isBlank()) {
-                                        Toast.makeText(context, "Open a chord page first, then tap Grab Chords!", Toast.LENGTH_LONG).show()
-                                    } else {
-                                        onChordsExtracted(extracted)
-                                    }
-                                }
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = palette.accentPrimary, contentColor = palette.onAccent)
-                        ) { Text("Grab & Auto-Convert", fontWeight = FontWeight.Bold, fontSize = 12.sp) }
-                    }
-                }
-            }
-        }
-    }
-}
-
 @Composable
 fun SongReaderScreen(
     song: Song,
@@ -2749,6 +2763,7 @@ fun SongReaderScreen(
     onUpdateSongMeta: (Song) -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var transpose by remember(song.id) { mutableIntStateOf(0) }
     var capo by remember(song.id) { mutableIntStateOf(song.capo) }
     var fontScale by remember { mutableFloatStateOf(1.0f) }
@@ -2756,13 +2771,25 @@ fun SongReaderScreen(
     var scrollSpeed by remember { mutableFloatStateOf(2.0f) }
     var metroActive by remember { mutableStateOf(false) }
     var inspectedChord by remember { mutableStateOf<String?>(null) }
-    var showInAppFinder by remember { mutableStateOf(false) }
+
+    var lookingUpChords by remember { mutableStateOf(false) }
+    var lookupStatus by remember { mutableStateOf<String?>(null) }
+    var taggingMode by remember { mutableStateOf(false) }
+    var selectedTagChord by remember { mutableStateOf("G") }
+    var customTagInput by remember { mutableStateOf("") }
 
     val scrollState = rememberScrollState()
-    val parsed = remember(song.chordProContent, transpose, capo) { ChordProParser.parse(song.chordProContent, transpose, capo) }
-    val effectiveKey = remember(song.musicalKey, transpose) {
-        ChordEngine.transposeChord(song.musicalKey, transpose, ChordEngine.shouldPreferFlats(song.musicalKey))
+    val parsed = remember(song.chordProContent, transpose, capo, song.musicalKey) {
+        ChordProParser.parse(song.chordProContent, transpose, capo, song.musicalKey)
     }
+    val baseKey = parsed.key.ifBlank { song.musicalKey }
+    val soundingKey = remember(baseKey, transpose) {
+        ChordEngine.transposeChord(baseKey, transpose, ChordEngine.shouldPreferFlats(baseKey))
+    }
+    val playShapesKey = remember(baseKey, transpose, capo) {
+        ChordEngine.applyKeyAndCapo(baseKey, transpose, capo, ChordEngine.shouldPreferFlats(soundingKey))
+    }
+    val paletteChords = remember(baseKey) { ChordEngine.diatonicChordsForKey(baseKey) }
 
     val exportChoLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri: Uri? ->
         if (uri != null) {
@@ -2804,7 +2831,11 @@ fun SongReaderScreen(
                     }
                     Column(modifier = Modifier.weight(1f).padding(horizontal = 4.dp)) {
                         Text(song.title, color = palette.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("${song.artist} • Key: $effectiveKey", color = palette.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            text = if (capo > 0) "${song.artist} • Key: $soundingKey (Capo $capo → Play $playShapesKey shapes)"
+                            else "${song.artist} • Key: $soundingKey",
+                            color = palette.textSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                        )
                     }
                     TextButton(onClick = onToggleFav, contentPadding = PaddingValues(4.dp)) {
                         Text(if (song.favorite) "★" else "☆", color = if (song.favorite) palette.accentPrimary else palette.textMuted, fontSize = 20.sp)
@@ -2816,18 +2847,19 @@ fun SongReaderScreen(
 
                 Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     OutlinedButton(onClick = { transpose = (transpose - 1).coerceAtLeast(-11) }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) { Text("Key -", fontSize = 11.sp, color = palette.textPrimary) }
-                    StudioBadge("Tr: ${if (transpose >= 0) "+$transpose" else "$transpose"}", palette.bgElevated, palette.textPrimary)
+                    StudioBadge("Key: $soundingKey (${if (transpose >= 0) "+$transpose" else "$transpose"})", palette.bgElevated, palette.textPrimary)
                     OutlinedButton(onClick = { transpose = (transpose + 1).coerceAtMost(11) }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) { Text("Key +", fontSize = 11.sp, color = palette.textPrimary) }
 
                     OutlinedButton(onClick = { capo = (capo - 1).coerceAtLeast(0); onUpdateSongMeta(song.copy(capo = capo)) }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) { Text("Capo -", fontSize = 11.sp, color = palette.textPrimary) }
                     StudioBadge("Capo: $capo", palette.accentSoft, palette.accentPrimary)
                     OutlinedButton(onClick = { capo = (capo + 1).coerceAtMost(11); onUpdateSongMeta(song.copy(capo = capo)) }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) { Text("Capo +", fontSize = 11.sp, color = palette.textPrimary) }
 
-                    OutlinedButton(onClick = { fontScale = (fontScale - 0.1f).coerceAtLeast(0.8f) }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) { Text("A-", fontSize = 11.sp, color = palette.textPrimary) }
-                    OutlinedButton(onClick = { fontScale = (fontScale + 0.1f).coerceAtMost(1.5f) }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) { Text("A+", fontSize = 11.sp, color = palette.textPrimary) }
-
+                    FilterChip(selected = taggingMode, onClick = { taggingMode = !taggingMode }, label = { Text(if (taggingMode) "Done Chords" else "Add Chords", fontSize = 11.sp) })
                     FilterChip(selected = autoScroll, onClick = { autoScroll = !autoScroll }, label = { Text(if (autoScroll) "Scrolling…" else "Auto-Scroll", fontSize = 11.sp) })
                     FilterChip(selected = metroActive, onClick = { metroActive = !metroActive }, label = { Text("${song.bpm} BPM", fontSize = 11.sp) })
+
+                    OutlinedButton(onClick = { fontScale = (fontScale - 0.1f).coerceAtLeast(0.8f) }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) { Text("A-", fontSize = 11.sp, color = palette.textPrimary) }
+                    OutlinedButton(onClick = { fontScale = (fontScale + 0.1f).coerceAtMost(1.5f) }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) { Text("A+", fontSize = 11.sp, color = palette.textPrimary) }
                     OutlinedButton(onClick = {
                         val safeName = song.title.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifBlank { "song" }
                         exportChoLauncher.launch("$safeName.cho")
@@ -2851,45 +2883,86 @@ fun SongReaderScreen(
             }
         }
 
+        if (taggingMode) {
+            Surface(color = palette.accentSoft, border = BorderStroke(1.dp, palette.accentPrimary), modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("1-Tap Chord Placement: Pick a chord below, then tap any word in the lyrics:", color = palette.accentPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                        paletteChords.forEach { c ->
+                            FilterChip(selected = selectedTagChord == c, onClick = { selectedTagChord = c }, label = { Text(c, fontWeight = FontWeight.Bold, fontSize = 12.sp) })
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedTextField(
+                            value = customTagInput,
+                            onValueChange = { customTagInput = it },
+                            placeholder = { Text("Custom e.g. D/F#, Cadd9", fontSize = 11.sp) },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Button(onClick = {
+                            if (ChordEngine.isValidChord(customTagInput)) {
+                                selectedTagChord = customTagInput.trim()
+                                customTagInput = ""
+                            } else {
+                                Toast.makeText(context, "Invalid chord symbol", Toast.LENGTH_SHORT).show()
+                            }
+                        }, colors = ButtonDefaults.buttonColors(containerColor = palette.accentPrimary, contentColor = palette.onAccent)) { Text("Use", fontSize = 12.sp) }
+                    }
+                }
+            }
+        }
+
         Column(modifier = Modifier.fillMaxSize().verticalScroll(scrollState).padding(horizontal = 16.dp, vertical = 12.dp)) {
             if (!song.verifiedArrangement || parsed.unknownChords.isNotEmpty() || parsed.uniqueChords.isEmpty()) {
                 Surface(color = palette.tunerWarn.copy(alpha = 0.14f), border = BorderStroke(1.dp, palette.tunerWarn.copy(alpha = 0.5f)), shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
                     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         val warnText = when {
-                            parsed.unknownChords.isNotEmpty() -> "Warning: Unverified chord(s) detected (${parsed.unknownChords.joinToString(", ")}). Tap any chord to inspect."
-                            parsed.uniqueChords.isEmpty() -> "No guitar chords saved yet. Tap 'Find Chords (In-App)' to grab real chords without leaving the app."
+                            parsed.unknownChords.isNotEmpty() -> "Warning: Unrecognized chord(s): ${parsed.unknownChords.joinToString(", ")}. Tap any chord to inspect."
+                            parsed.uniqueChords.isEmpty() -> "No verified chords in this track yet. Tap 'Find Chords' to check authorized open APIs directly, or tap 'Add Chords' to place chords right onto the lyrics."
                             else -> "Notice: Arrangement is marked unverified (${song.sourceLabel})."
                         }
                         Text(warnText, color = palette.tunerWarn, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        if (lookupStatus != null) {
+                            Text(lookupStatus!!, color = palette.textPrimary, fontSize = 12.sp)
+                        }
 
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(
-                                onClick = { showInAppFinder = true },
-                                modifier = Modifier.weight(1f), contentPadding = PaddingValues(vertical = 6.dp)
-                            ) { Text("Find Chords (In-App)", fontSize = 11.sp, color = palette.accentSecondary, fontWeight = FontWeight.Bold) }
-
                             Button(
                                 onClick = {
-                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                    val clipText = cm.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
-                                    if (clipText.isBlank()) {
-                                        Toast.makeText(context, "Clipboard is empty. Copy a chord sheet or use Find Chords (In-App)!", Toast.LENGTH_SHORT).show()
-                                    } else {
-                                        val converted = SmartChordConverter.autoConvertIfNeeded(clipText)
-                                        val doc = ChordProParser.buildDocument(song.title, song.artist, song.musicalKey, capo, song.bpm, converted)
-                                        val check = ChordProParser.parse(doc, 0, 0)
-                                        onUpdateSongMeta(song.copy(
-                                            chordProContent = doc,
-                                            sourceLabel = "Auto-Converted Sheet",
-                                            verifiedArrangement = check.unknownChords.isEmpty() && check.uniqueChords.isNotEmpty(),
-                                            lastOpenedAt = System.currentTimeMillis()
-                                        ))
-                                        Toast.makeText(context, "Auto-converted ${check.uniqueChords.size} chords & saved offline!", Toast.LENGTH_SHORT).show()
+                                    if (lookingUpChords) return@Button
+                                    lookingUpChords = true
+                                    lookupStatus = "Checking authorized public chord sources..."
+                                    scope.launch {
+                                        val lyricsOnly = parsed.lines.filter { it.type == ChordProParser.LineType.LYRIC_WITH_CHORDS }.joinToString("\n") { it.text }
+                                        val found = CatalogClient.tryFetchDirectAuthorizedChords(song.title, song.artist, lyricsOnly)
+                                        lookingUpChords = false
+                                        if (found != null) {
+                                            val check = ChordProParser.parse(found, 0, 0)
+                                            onUpdateSongMeta(song.copy(
+                                                musicalKey = check.key,
+                                                chordProContent = found,
+                                                sourceLabel = "StartJamming Public API (Verified)",
+                                                verifiedArrangement = true,
+                                                lastOpenedAt = System.currentTimeMillis()
+                                            ))
+                                            lookupStatus = null
+                                            Toast.makeText(context, "Loaded verified chords!", Toast.LENGTH_SHORT).show()
+                                        } else {
+                                            lookupStatus = "No free authorized API holds copyrighted chords for \"${song.title}\". We never fake chords—use 'Add Chords' to tap-place chords right above any lyric word!"
+                                        }
                                     }
                                 },
+                                enabled = !lookingUpChords,
+                                colors = ButtonDefaults.buttonColors(containerColor = palette.accentSecondary, contentColor = palette.onAccent),
+                                modifier = Modifier.weight(1f), contentPadding = PaddingValues(vertical = 8.dp)
+                            ) { Text(if (lookingUpChords) "Checking…" else "Find Chords", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+
+                            Button(
+                                onClick = { taggingMode = true },
                                 colors = ButtonDefaults.buttonColors(containerColor = palette.accentPrimary, contentColor = palette.onAccent),
-                                modifier = Modifier.weight(1f), contentPadding = PaddingValues(vertical = 6.dp)
-                            ) { Text("Paste & Auto-Convert", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                                modifier = Modifier.weight(1f), contentPadding = PaddingValues(vertical = 8.dp)
+                            ) { Text("Add Chords on Lyrics", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
                         }
                     }
                 }
@@ -2918,30 +2991,28 @@ fun SongReaderScreen(
                 }
             }
 
-            parsed.lines.forEach { line -> ChordSheetLineView(line, palette, fontScale) { inspectedChord = it } }
+            parsed.lines.forEach { line ->
+                ChordSheetLineView(
+                    line = line,
+                    palette = palette,
+                    fontScale = fontScale,
+                    taggingMode = taggingMode,
+                    onChordClick = { inspectedChord = it },
+                    onLyricCharTap = { rawLineIdx, charOffset ->
+                        val updatedDoc = ChordProParser.insertChordAtChar(song.chordProContent, rawLineIdx, charOffset, selectedTagChord)
+                        val check = ChordProParser.parse(updatedDoc, 0, 0, song.musicalKey)
+                        onUpdateSongMeta(
+                            song.copy(
+                                chordProContent = updatedDoc,
+                                verifiedArrangement = check.unknownChords.isEmpty() && check.uniqueChords.isNotEmpty(),
+                                lastOpenedAt = System.currentTimeMillis()
+                            )
+                        )
+                    }
+                )
+            }
             Spacer(Modifier.height(48.dp))
         }
-    }
-
-    if (showInAppFinder) {
-        InAppChordBrowserDialog(
-            songTitle = song.title,
-            artist = song.artist,
-            palette = palette,
-            onChordsExtracted = { converted ->
-                val doc = ChordProParser.buildDocument(song.title, song.artist, song.musicalKey, capo, song.bpm, converted)
-                val check = ChordProParser.parse(doc, 0, 0)
-                onUpdateSongMeta(song.copy(
-                    chordProContent = doc,
-                    sourceLabel = "In-App Auto-Converted",
-                    verifiedArrangement = check.unknownChords.isEmpty() && check.uniqueChords.isNotEmpty(),
-                    lastOpenedAt = System.currentTimeMillis()
-                ))
-                showInAppFinder = false
-                Toast.makeText(context, "Grabbed & saved ${check.uniqueChords.size} chords offline!", Toast.LENGTH_SHORT).show()
-            },
-            onDismiss = { showInAppFinder = false }
-        )
     }
 
     if (inspectedChord != null) {
@@ -2981,7 +3052,7 @@ fun SongEditorScreen(existingSong: Song?, palette: StudioPalette, onCancel: () -
                         val cleanKey = key.trim().ifEmpty { "C" }
                         val autoConverted = SmartChordConverter.autoConvertIfNeeded(body)
                         val doc = ChordProParser.buildDocument(title, artist.ifBlank { "Unknown Artist" }, cleanKey, cleanCapo, cleanBpm, autoConverted)
-                        val parsed = ChordProParser.parse(doc, 0, 0)
+                        val parsed = ChordProParser.parse(doc, 0, 0, cleanKey)
                         onSave((existingSong ?: Song()).copy(
                             title = title.trim(), artist = artist.ifBlank { "Unknown Artist" },
                             album = album.trim(), genre = genre.trim(), musicalKey = cleanKey,
@@ -3144,6 +3215,7 @@ class MainActivity : ComponentActivity() {
         requestWindowFeature(Window.FEATURE_NO_TITLE)
         super.onCreate(savedInstanceState)
         actionBar?.hide()
+        StorageCleaner.trimAppStorage(applicationContext)
         db = SongbookDatabase(applicationContext)
         audioEngine = GuitarAudioEngine()
         setContent { FretCraftRootApp(db = db, audioEngine = audioEngine) }
