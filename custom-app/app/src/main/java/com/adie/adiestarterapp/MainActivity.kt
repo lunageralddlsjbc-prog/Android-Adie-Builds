@@ -767,7 +767,8 @@ object ScaleTheoryEngine {
         }
         return steps.indices.map { i -> ChordEngine.pitchClassToName(rootPc + steps[i], flats) + quals[i] }
     }
-} // ============================================================================
+}
+// ============================================================================
 // 4. SQLITE OFFLINE SONGBOOK DATABASE
 // ============================================================================
 class SongbookDatabase(context: Context) : SQLiteOpenHelper(context, "fretcraft_studio.db", null, 1) {
@@ -1424,7 +1425,8 @@ class GuitarAudioEngine {
     }
 
     fun shutdown() { stopTuner(); playbackScope.cancel() }
-} // ============================================================================
+}
+// ============================================================================
 // 7. CUSTOM INTERACTIVE CANVAS COMPONENTS
 // ============================================================================
 @Composable
@@ -1930,7 +1932,8 @@ fun HomeDashboardScreen(
             SongListItemCard(s, palette, onOpen = { onOpenSong(s) }, onToggleFav = { onToggleFav(s) })
         }
     }
-} // ============================================================================
+}
+// ============================================================================
 // 10. 1M+ CATALOG SEARCH SCREEN
 // ============================================================================
 @Composable
@@ -2528,578 +2531,479 @@ fun StudioScreen(
             dismissButton = { TextButton(onClick = { showCustomTuningDialog = false }) { Text("Cancel") } }
         )
     }
-} // ============================================================================
-// 10. 1M+ CATALOG SEARCH SCREEN
-// ============================================================================
-@Composable
-fun SearchCatalogScreen(
-    palette: StudioPalette,
-    db: SongbookDatabase,
-    liveCatalogCount: Long,
-    onSongSavedAndOpened: (Song) -> Unit
-) {
-    val scope = rememberCoroutineScope()
-    var query by remember { mutableStateOf("") }
-    var searchMode by remember { mutableStateOf("All") }
-    var isLoading by remember { mutableStateOf(false) }
-    var summaryText by remember {
-        mutableStateOf(
-            if (liveCatalogCount > 0L) String.format(Locale.US, "Connected to MusicBrainz (%,d+ recordings) & Offline Library", liveCatalogCount)
-            else "Search MusicBrainz, iTunes & Offline Verified Library"
-        )
-    }
-    var errorMsg by remember { mutableStateOf<String?>(null) }
-    var results by remember { mutableStateOf<List<CatalogEntry>>(emptyList()) }
-    var savingId by remember { mutableStateOf<String?>(null) }
-    val modes = listOf("All", "Title", "Artist", "Album", "Genre", "Chords")
-
-    fun runSearch() {
-        val q = query.trim()
-        if (q.isEmpty()) return
-        isLoading = true; errorMsg = null
-        scope.launch {
-            val resp = CatalogClient.searchCatalog(q, searchMode, db)
-            results = resp.entries; summaryText = resp.sourceSummary; errorMsg = resp.errorMessage
-            isLoading = false
-        }
-    }
-
-    Column(modifier = Modifier.fillMaxSize().background(palette.bgPrimary).padding(horizontal = 16.dp)) {
-        Spacer(Modifier.height(14.dp))
-        Text("Search Music Catalog", color = palette.textPrimary, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
-        Text(summaryText, color = palette.textSecondary, fontSize = 12.sp)
-        Spacer(Modifier.height(10.dp))
-
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(
-                value = query, onValueChange = { query = it },
-                placeholder = { Text("Song, artist, album, genre, or chords…", fontSize = 13.sp) },
-                singleLine = true, modifier = Modifier.weight(1f),
-                colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = palette.accentPrimary, unfocusedBorderColor = palette.divider, focusedTextColor = palette.textPrimary, unfocusedTextColor = palette.textPrimary)
-            )
-            Button(
-                onClick = { runSearch() },
-                colors = ButtonDefaults.buttonColors(containerColor = palette.accentPrimary, contentColor = palette.onAccent),
-                shape = RoundedCornerShape(12.dp),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp)
-            ) { Text("Go", fontWeight = FontWeight.Bold) }
-        }
-
-        Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
-            modes.forEach { m ->
-                FilterChip(selected = searchMode == m, onClick = { searchMode = m; if (query.isNotBlank()) runSearch() }, label = { Text(m, fontSize = 12.sp) })
-            }
-        }
-
-        if (isLoading) { Spacer(Modifier.height(12.dp)); LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = palette.accentPrimary) }
-        if (errorMsg != null) { Spacer(Modifier.height(6.dp)); Text("Network note: $errorMsg", color = palette.tunerWarn, fontSize = 12.sp) }
-
-        Spacer(Modifier.height(8.dp))
-        LazyColumn(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
-            items(results, key = { "${it.sourceId}_${it.title}_${it.artist}" }) { entry ->
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = palette.bgCard),
-                    border = BorderStroke(1.dp, palette.divider),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth().clickable {
-                        if (savingId != null) return@clickable
-                        savingId = entry.sourceId
-                        scope.launch {
-                            val saved = CatalogClient.fetchAndSaveSongOffline(entry, db)
-                            savingId = null
-                            onSongSavedAndOpened(saved)
-                        }
-                    }
-                ) {
-                    Column(modifier = Modifier.padding(14.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(entry.title, color = palette.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                                Text(buildString {
-                                    append(entry.artist)
-                                    if (entry.album.isNotBlank()) append(" • ").append(entry.album)
-                                    if (entry.durationLabel.isNotBlank()) append(" • ").append(entry.durationLabel)
-                                }, color = palette.textSecondary, fontSize = 13.sp)
-                            }
-                            if (savingId == entry.sourceId) CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp, color = palette.accentPrimary)
-                        }
-                        Spacer(Modifier.height(8.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            StudioBadge(entry.sourceProvider, palette.bgElevated, palette.textSecondary)
-                            if (entry.genre.isNotBlank()) StudioBadge(entry.genre, palette.accentSoft, palette.accentPrimary)
-                            if (entry.savedOffline) StudioBadge("Saved Offline", palette.accentSecondary.copy(alpha = 0.16f), palette.accentSecondary)
-                            if (entry.verifiedArrangement) StudioBadge("Verified Chords", palette.tunerGreen.copy(alpha = 0.16f), palette.tunerGreen)
-                        }
-                    }
-                }
-            }
-        }
-    }
 }
-
 // ============================================================================
-// 11. MY SONGS, FAVORITES, PLAYLISTS & AUTO-CONVERTING IMPORT SCREEN
-// ============================================================================
-@Composable
-fun LibraryScreen(
-    palette: StudioPalette,
-    db: SongbookDatabase,
-    songs: List<Song>,
-    playlists: List<Playlist>,
-    onRefresh: () -> Unit,
-    onOpenSong: (Song) -> Unit,
-    onNewSong: () -> Unit
-) {
-    val context = LocalContext.current
-    var subTab by remember { mutableIntStateOf(0) }
-    var filterQuery by remember { mutableStateOf("") }
-    var selectedPlaylist by remember { mutableStateOf<Playlist?>(null) }
-    var playlistPickerSong by remember { mutableStateOf<Song?>(null) }
-    var showNewPlaylistDialog by remember { mutableStateOf(false) }
-    var newPlaylistName by remember { mutableStateOf("") }
-
-    val importChordProLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
-        if (uri != null) {
-            try {
-                val text = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: ""
-                if (text.isNotBlank()) {
-                    val imported = db.importChordProText(text, uri.lastPathSegment ?: "Imported Song")
-                    onRefresh()
-                    Toast.makeText(context, "Imported & auto-converted \"${imported.title}\"", Toast.LENGTH_SHORT).show()
-                    onOpenSong(imported)
-                }
-            } catch (t: Throwable) {
-                Toast.makeText(context, "Import failed: ${t.message}", Toast.LENGTH_LONG).show()
-            }
-        }
-    }
-
-    val displayedSongs = remember(songs, subTab, filterQuery, selectedPlaylist) {
-        val base = when {
-            subTab == 1 -> songs.filter { it.favorite }
-            subTab == 2 && selectedPlaylist != null -> db.getSongsInPlaylist(selectedPlaylist!!.id)
-            else -> songs
-        }
-        val q = filterQuery.trim().lowercase(Locale.US)
-        if (q.isEmpty()) base else base.filter {
-            it.title.lowercase(Locale.US).contains(q) || it.artist.lowercase(Locale.US).contains(q) || it.chordProContent.lowercase(Locale.US).contains(q)
-        }
-    }
-
-    Column(modifier = Modifier.fillMaxSize().background(palette.bgPrimary).padding(horizontal = 16.dp)) {
-        Spacer(Modifier.height(14.dp))
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("My Offline Library", color = palette.textPrimary, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                OutlinedButton(onClick = { importChordProLauncher.launch(arrayOf("text/*", "*/*")) }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) {
-                    Text("Import", color = palette.accentSecondary, fontSize = 12.sp)
-                }
-                Button(onClick = onNewSong, colors = ButtonDefaults.buttonColors(containerColor = palette.accentPrimary, contentColor = palette.onAccent), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
-                    Text("+ New", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                }
-            }
-        }
-
-        Spacer(Modifier.height(8.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("All (${songs.size})", "Favorites (${songs.count { it.favorite }})", "Playlists (${playlists.size})").forEachIndexed { idx, label ->
-                FilterChip(selected = subTab == idx, onClick = { subTab = idx; if (idx != 2) selectedPlaylist = null }, label = { Text(label, fontSize = 12.sp) })
-            }
-        }
-
-        if (subTab == 2 && selectedPlaylist == null) {
-            Spacer(Modifier.height(8.dp))
-            Button(onClick = { showNewPlaylistDialog = true }, colors = ButtonDefaults.buttonColors(containerColor = palette.accentSecondary, contentColor = palette.onAccent), modifier = Modifier.fillMaxWidth()) {
-                Text("+ Create Playlist", fontWeight = FontWeight.Bold)
-            }
-            Spacer(Modifier.height(8.dp))
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(playlists, key = { it.id }) { pl ->
-                    Card(colors = CardDefaults.cardColors(containerColor = palette.bgCard), border = BorderStroke(1.dp, palette.divider), shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().clickable { selectedPlaylist = pl }) {
-                        Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(pl.name, color = palette.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                                Text("${pl.songCount} songs", color = palette.textSecondary, fontSize = 12.sp)
-                            }
-                            TextButton(onClick = { db.deletePlaylist(pl.id); onRefresh() }) { Text("Delete", color = palette.tunerRed, fontSize = 12.sp) }
-                        }
-                    }
-                }
-            }
-        } else {
-            if (subTab == 2 && selectedPlaylist != null) {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 4.dp)) {
-                    TextButton(onClick = { selectedPlaylist = null }) { Text("< Back", color = palette.accentPrimary) }
-                    Text(selectedPlaylist!!.name, color = palette.textPrimary, fontWeight = FontWeight.Bold)
-                }
-            }
-            OutlinedTextField(
-                value = filterQuery, onValueChange = { filterQuery = it },
-                placeholder = { Text("Filter offline songs or chords…", fontSize = 13.sp) },
-                singleLine = true, modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
-                colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = palette.accentPrimary, unfocusedBorderColor = palette.divider, focusedTextColor = palette.textPrimary, unfocusedTextColor = palette.textPrimary)
-            )
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
-                items(displayedSongs, key = { it.id }) { s ->
-                    SongListItemCard(
-                        song = s, palette = palette, onOpen = { onOpenSong(s) },
-                        onToggleFav = { db.toggleFavorite(s.id); onRefresh() },
-                        onAddToPlaylist = { playlistPickerSong = s },
-                        onDelete = { db.deleteSong(s.id); onRefresh() }
-                    )
-                }
-            }
-        }
-    }
-
-    if (showNewPlaylistDialog) {
-        AlertDialog(
-            onDismissRequest = { showNewPlaylistDialog = false },
-            title = { Text("New Playlist") },
-            text = { OutlinedTextField(value = newPlaylistName, onValueChange = { newPlaylistName = it }, label = { Text("Playlist Name") }, singleLine = true) },
-            confirmButton = {
-                TextButton(onClick = {
-                    if (newPlaylistName.isNotBlank()) { db.createPlaylist(newPlaylistName); newPlaylistName = ""; showNewPlaylistDialog = false; onRefresh() }
-                }) { Text("Create") }
-            },
-            dismissButton = { TextButton(onClick = { showNewPlaylistDialog = false }) { Text("Cancel") } }
-        )
-    }
-
-    if (playlistPickerSong != null) {
-        AlertDialog(
-            onDismissRequest = { playlistPickerSong = null },
-            title = { Text("Add \"${playlistPickerSong!!.title}\" to Playlist") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (playlists.isEmpty()) Text("No playlists yet. Create one in Playlists first.")
-                    else playlists.forEach { pl ->
-                        OutlinedButton(onClick = {
-                            db.addSongToPlaylist(pl.id, playlistPickerSong!!.id)
-                            playlistPickerSong = null; onRefresh()
-                            Toast.makeText(context, "Added to ${pl.name}", Toast.LENGTH_SHORT).show()
-                        }, modifier = Modifier.fillMaxWidth()) { Text(pl.name) }
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { playlistPickerSong = null }) { Text("Done") } }
-        )
-    }
-}
-
-// ============================================================================
-// 12. GUITAR STUDIO SCREEN (Tuner, Chord Studio, Strum+Metronome, Scales, Trainer)
+// 13. SETTINGS SCREEN (Theme, Left-Handed, A4 Calibration, Backup & Restore)
 // ============================================================================
 @Composable
-fun StudioScreen(
+fun SettingsScreen(
     palette: StudioPalette,
     settings: AppSettings,
-    initialSubTab: Int,
-    audioEngine: GuitarAudioEngine,
-    onUpdateSettings: (AppSettings) -> Unit
+    db: SongbookDatabase,
+    songsCount: Int,
+    onUpdateSettings: (AppSettings) -> Unit,
+    onLibraryRestored: () -> Unit
 ) {
     val context = LocalContext.current
-    var subTab by remember(initialSubTab) { mutableIntStateOf(initialSubTab) }
-    val allTunings = remember(settings.customTuningNotes, settings.customTuningMidi) {
-        val notes = settings.customTuningNotes.split(",").map { it.trim() }.filter { it.isNotEmpty() }
-        val midi = settings.customTuningMidi.split(",").mapNotNull { it.trim().toIntOrNull() }
-        val custom = if (notes.size == 6 && midi.size == 6) TuningPreset("custom", "Custom (${notes.joinToString(" ")})", notes, midi)
-        else TuningPreset("custom", "Custom (E A D G B E)", listOf("E2", "A2", "D3", "G3", "B3", "E4"), listOf(40, 45, 50, 55, 59, 64))
-        TuningPreset.defaults() + custom
-    }
-    var selectedTuningIdx by remember { mutableIntStateOf(0) }
-    val activeTuning = allTunings[selectedTuningIdx.coerceIn(0, allTunings.lastIndex)]
 
-    var tunerActive by remember { mutableStateOf(false) }
-    var chromaticMode by remember { mutableStateOf(false) }
-    var pitchReading by remember { mutableStateOf(PitchReading()) }
-    var showCustomTuningDialog by remember { mutableStateOf(false) }
-
-    val micPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) {
-            tunerActive = true
-            audioEngine.startTuner(activeTuning, chromaticMode, settings.a4CalibrationHz, { pitchReading = it }, { msg ->
-                tunerActive = false; Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-            })
-        } else Toast.makeText(context, "Microphone permission is needed for live tuning.", Toast.LENGTH_LONG).show()
-    }
-
-    DisposableEffect(Unit) { onDispose { audioEngine.stopTuner() } }
-
-    var chordRoot by remember { mutableStateOf("C") }
-    var chordQuality by remember { mutableStateOf("") }
-    var customChordText by remember { mutableStateOf("C") }
-    var chordVoicingIdx by remember { mutableIntStateOf(0) }
-
-    var strumIdx by remember { mutableIntStateOf(0) }
-    var strumChord by remember { mutableStateOf("G") }
-    var bpm by remember { mutableIntStateOf(96) }
-    var strumPlaying by remember { mutableStateOf(false) }
-    var metronomePlaying by remember { mutableStateOf(false) }
-    var activeBeatStep by remember { mutableIntStateOf(-1) }
-    var activeMetroBeat by remember { mutableIntStateOf(0) }
-    var lastTapMs by remember { mutableLongStateOf(0L) }
-
-    var scaleRoot by remember { mutableStateOf("A") }
-    var scaleName by remember { mutableStateOf("Minor Pentatonic") }
-
-    var progRoot by remember { mutableStateOf("G") }
-    var progName by remember { mutableStateOf(ScaleTheoryEngine.progressions.first()) }
-    var progPlaying by remember { mutableStateOf(false) }
-    var activeProgIdx by remember { mutableIntStateOf(-1) }
-
-    LaunchedEffect(strumPlaying, strumIdx, strumChord, bpm) {
-        if (!strumPlaying) { activeBeatStep = -1; return@LaunchedEffect }
-        val pat = ScaleTheoryEngine.strumPresets[strumIdx]
-        val v = ChordDictionary.getVoicings(strumChord).firstOrNull()
-        while (strumPlaying) {
-            for (stepIdx in pat.steps.indices) {
-                if (!strumPlaying) break
-                activeBeatStep = stepIdx
-                if (v != null) {
-                    when (pat.steps[stepIdx]) {
-                        "D" -> audioEngine.playVoicing(v, activeTuning, settings.a4CalibrationHz, StrumMode.DOWN)
-                        "U" -> audioEngine.playVoicing(v, activeTuning, settings.a4CalibrationHz, StrumMode.UP)
-                        "X" -> audioEngine.playMutedChuck()
-                    }
-                }
-                delay(30000L / bpm.coerceIn(40, 220))
+    val exportBackupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri: Uri? ->
+        if (uri != null) {
+            try {
+                context.contentResolver.openOutputStream(uri)?.use { it.write(db.exportBackupJson().toByteArray(Charsets.UTF_8)) }
+                Toast.makeText(context, "Backup exported successfully!", Toast.LENGTH_SHORT).show()
+            } catch (t: Throwable) {
+                Toast.makeText(context, "Backup failed: ${t.message}", Toast.LENGTH_LONG).show()
             }
         }
     }
 
-    LaunchedEffect(metronomePlaying, bpm) {
-        if (!metronomePlaying) { activeMetroBeat = 0; return@LaunchedEffect }
+    val restoreBackupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) {
+            try {
+                val json = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: ""
+                val count = db.importBackupJson(json)
+                onLibraryRestored()
+                Toast.makeText(context, "Restored $count songs from backup!", Toast.LENGTH_SHORT).show()
+            } catch (t: Throwable) {
+                Toast.makeText(context, "Restore failed: ${t.message}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    Column(
+        modifier = Modifier.fillMaxSize().background(palette.bgPrimary).verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text("Settings & Studio Preferences", color = palette.textPrimary, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
+
+        Card(colors = CardDefaults.cardColors(containerColor = palette.bgCard), border = BorderStroke(1.dp, palette.divider), shape = RoundedCornerShape(16.dp)) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Column {
+                        Text("Dark Studio Theme", color = palette.textPrimary, fontWeight = FontWeight.Bold)
+                        Text("Switch between Dark & Light interface", color = palette.textSecondary, fontSize = 12.sp)
+                    }
+                    Switch(checked = settings.darkTheme, onCheckedChange = { onUpdateSettings(settings.copy(darkTheme = it)) })
+                }
+                HorizontalDivider(color = palette.divider)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Column {
+                        Text("Left-Handed Fretboard Mode", color = palette.textPrimary, fontWeight = FontWeight.Bold)
+                        Text("Mirror chord diagrams for left-handed players", color = palette.textSecondary, fontSize = 12.sp)
+                    }
+                    Switch(checked = settings.leftHandedMode, onCheckedChange = { onUpdateSettings(settings.copy(leftHandedMode = it)) })
+                }
+                HorizontalDivider(color = palette.divider)
+                Text(String.format(Locale.US, "Tuner A4 Calibration: %.1f Hz", settings.a4CalibrationHz), color = palette.textPrimary, fontWeight = FontWeight.Bold)
+                Slider(
+                    value = settings.a4CalibrationHz.toFloat(),
+                    onValueChange = { onUpdateSettings(settings.copy(a4CalibrationHz = (it * 2f).roundToInt() / 2.0)) },
+                    valueRange = 432f..446f
+                )
+                OutlinedButton(onClick = { onUpdateSettings(settings.copy(a4CalibrationHz = 440.0)) }) {
+                    Text("Reset to Standard 440.0 Hz", color = palette.accentSecondary)
+                }
+            }
+        }
+
+        Card(colors = CardDefaults.cardColors(containerColor = palette.bgCard), border = BorderStroke(1.dp, palette.divider), shape = RoundedCornerShape(16.dp)) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Backup & Restore Offline Library", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                Text("Currently storing $songsCount permanent offline songs in SQLite.", color = palette.textSecondary, fontSize = 13.sp)
+                Button(onClick = { exportBackupLauncher.launch("FretCraft_Backup.json") }, colors = ButtonDefaults.buttonColors(containerColor = palette.accentPrimary, contentColor = palette.onAccent), modifier = Modifier.fillMaxWidth()) {
+                    Text("Export Full Backup (.json)", fontWeight = FontWeight.Bold)
+                }
+                OutlinedButton(onClick = { restoreBackupLauncher.launch(arrayOf("application/json", "text/*", "*/*")) }, modifier = Modifier.fillMaxWidth()) {
+                    Text("Restore Backup (.json)", color = palette.accentSecondary, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        Card(colors = CardDefaults.cardColors(containerColor = palette.bgCard), border = BorderStroke(1.dp, palette.divider), shape = RoundedCornerShape(16.dp)) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Engine Status", color = palette.textPrimary, fontWeight = FontWeight.Bold)
+                Text(
+                    text = if (NativeAudioBridge.isNativeActive()) "Native C++17 DSP: YIN Tuner & Karplus-Strong Active" else "Kotlin DSP Fallback Active",
+                    color = palette.tunerGreen, fontSize = 13.sp
+                )
+                Text("Catalog APIs: MusicBrainz + iTunes + LRCLIB (HTTPS)", color = palette.textSecondary, fontSize = 12.sp)
+            }
+        }
+    }
+}
+
+// ============================================================================
+// 14. SONG READER SCREEN (Transpose, Capo, Auto-Scroll, Auto-Convert Chords)
+// ============================================================================
+@Composable
+fun SongReaderScreen(
+    song: Song,
+    palette: StudioPalette,
+    settings: AppSettings,
+    audioEngine: GuitarAudioEngine,
+    onBack: () -> Unit,
+    onEdit: () -> Unit,
+    onToggleFav: () -> Unit,
+    onUpdateSongMeta: (Song) -> Unit
+) {
+    val context = LocalContext.current
+    var transpose by remember(song.id) { mutableIntStateOf(0) }
+    var capo by remember(song.id) { mutableIntStateOf(song.capo) }
+    var fontScale by remember { mutableFloatStateOf(1.0f) }
+    var autoScroll by remember { mutableStateOf(false) }
+    var scrollSpeed by remember { mutableFloatStateOf(2.0f) }
+    var metroActive by remember { mutableStateOf(false) }
+    var inspectedChord by remember { mutableStateOf<String?>(null) }
+
+    val scrollState = rememberScrollState()
+    val parsed = remember(song.chordProContent, transpose, capo) { ChordProParser.parse(song.chordProContent, transpose, capo) }
+    val effectiveKey = remember(song.musicalKey, transpose) {
+        ChordEngine.transposeChord(song.musicalKey, transpose, ChordEngine.shouldPreferFlats(song.musicalKey))
+    }
+
+    val exportChoLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri: Uri? ->
+        if (uri != null) {
+            try {
+                context.contentResolver.openOutputStream(uri)?.use { it.write(song.chordProContent.toByteArray(Charsets.UTF_8)) }
+                Toast.makeText(context, "ChordPro exported!", Toast.LENGTH_SHORT).show()
+            } catch (t: Throwable) {
+                Toast.makeText(context, "Export failed: ${t.message}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    LaunchedEffect(autoScroll, scrollSpeed) {
+        while (autoScroll) {
+            delay(35L)
+            val next = scrollState.value + scrollSpeed.roundToInt().coerceAtLeast(1)
+            if (next <= scrollState.maxValue) scrollState.scrollTo(next) else autoScroll = false
+        }
+    }
+
+    LaunchedEffect(metroActive, song.bpm) {
+        if (!metroActive) return@LaunchedEffect
         var beat = 0
-        while (metronomePlaying) {
-            activeMetroBeat = (beat % 4) + 1
+        while (metroActive) {
             audioEngine.playMetronomeClick(beat % 4 == 0)
             beat++
-            delay(60000L / bpm.coerceIn(40, 220))
+            delay(60000L / song.bpm.coerceIn(40, 240))
         }
     }
 
-    LaunchedEffect(progPlaying, progRoot, progName, bpm) {
-        if (!progPlaying) { activeProgIdx = -1; return@LaunchedEffect }
-        val chords = ScaleTheoryEngine.buildProgressionChords(progRoot, progName)
-        while (progPlaying) {
-            for (i in chords.indices) {
-                if (!progPlaying) break
-                activeProgIdx = i
-                ChordDictionary.getVoicings(chords[i]).firstOrNull()?.let { audioEngine.playVoicing(it, activeTuning, settings.a4CalibrationHz, StrumMode.DOWN) }
-                delay((60000L / bpm.coerceIn(40, 220)) * 2L)
+    val activeTuning = remember { TuningPreset.defaults().first() }
+
+    Column(modifier = Modifier.fillMaxSize().background(palette.bgPrimary)) {
+        Surface(color = palette.bgSurface, border = BorderStroke(1.dp, palette.divider)) {
+            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp)) {
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = { metroActive = false; autoScroll = false; onBack() }, contentPadding = PaddingValues(horizontal = 6.dp)) {
+                        Text("< Back", color = palette.accentPrimary, fontWeight = FontWeight.Bold)
+                    }
+                    Column(modifier = Modifier.weight(1f).padding(horizontal = 4.dp)) {
+                        Text(song.title, color = palette.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("${song.artist} • Key: $effectiveKey", color = palette.textSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    TextButton(onClick = onToggleFav, contentPadding = PaddingValues(4.dp)) {
+                        Text(if (song.favorite) "★" else "☆", color = if (song.favorite) palette.accentPrimary else palette.textMuted, fontSize = 20.sp)
+                    }
+                    TextButton(onClick = onEdit, contentPadding = PaddingValues(horizontal = 6.dp)) {
+                        Text("Edit", color = palette.accentSecondary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    }
+                }
+
+                Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedButton(onClick = { transpose = (transpose - 1).coerceAtLeast(-11) }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) { Text("Key -", fontSize = 11.sp, color = palette.textPrimary) }
+                    StudioBadge("Tr: ${if (transpose >= 0) "+$transpose" else "$transpose"}", palette.bgElevated, palette.textPrimary)
+                    OutlinedButton(onClick = { transpose = (transpose + 1).coerceAtMost(11) }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) { Text("Key +", fontSize = 11.sp, color = palette.textPrimary) }
+
+                    OutlinedButton(onClick = { capo = (capo - 1).coerceAtLeast(0); onUpdateSongMeta(song.copy(capo = capo)) }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) { Text("Capo -", fontSize = 11.sp, color = palette.textPrimary) }
+                    StudioBadge("Capo: $capo", palette.accentSoft, palette.accentPrimary)
+                    OutlinedButton(onClick = { capo = (capo + 1).coerceAtMost(11); onUpdateSongMeta(song.copy(capo = capo)) }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) { Text("Capo +", fontSize = 11.sp, color = palette.textPrimary) }
+
+                    OutlinedButton(onClick = { fontScale = (fontScale - 0.1f).coerceAtLeast(0.8f) }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) { Text("A-", fontSize = 11.sp, color = palette.textPrimary) }
+                    OutlinedButton(onClick = { fontScale = (fontScale + 0.1f).coerceAtMost(1.5f) }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)) { Text("A+", fontSize = 11.sp, color = palette.textPrimary) }
+
+                    FilterChip(selected = autoScroll, onClick = { autoScroll = !autoScroll }, label = { Text(if (autoScroll) "Scrolling…" else "Auto-Scroll", fontSize = 11.sp) })
+                    FilterChip(selected = metroActive, onClick = { metroActive = !metroActive }, label = { Text("${song.bpm} BPM", fontSize = 11.sp) })
+                    OutlinedButton(onClick = {
+                        val safeName = song.title.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifBlank { "song" }
+                        exportChoLauncher.launch("$safeName.cho")
+                    }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) { Text("Export .cho", fontSize = 11.sp, color = palette.accentSecondary) }
+                    OutlinedButton(onClick = {
+                        val share = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_SUBJECT, "${song.title} - ${song.artist}")
+                            putExtra(Intent.EXTRA_TEXT, song.chordProContent)
+                        }
+                        context.startActivity(Intent.createChooser(share, "Share ChordPro"))
+                    }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) { Text("Share", fontSize = 11.sp, color = palette.textPrimary) }
+                }
+
+                if (autoScroll) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        Text("Scroll Speed", color = palette.textSecondary, fontSize = 11.sp)
+                        Slider(value = scrollSpeed, onValueChange = { scrollSpeed = it }, valueRange = 1f..6f, modifier = Modifier.weight(1f).padding(horizontal = 8.dp))
+                    }
+                }
             }
+        }
+
+        Column(modifier = Modifier.fillMaxSize().verticalScroll(scrollState).padding(horizontal = 16.dp, vertical = 12.dp)) {
+            if (!song.verifiedArrangement || parsed.unknownChords.isNotEmpty() || parsed.uniqueChords.isEmpty()) {
+                Surface(color = palette.tunerWarn.copy(alpha = 0.14f), border = BorderStroke(1.dp, palette.tunerWarn.copy(alpha = 0.5f)), shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val warnText = when {
+                            parsed.unknownChords.isNotEmpty() -> "Warning: Unverified chord(s) detected (${parsed.unknownChords.joinToString(", ")}). Tap any chord to inspect."
+                            parsed.uniqueChords.isEmpty() -> "No guitar chords saved yet. Tap 'Find Chords', copy any chord sheet from the web, then tap 'Paste & Auto-Convert'."
+                            else -> "Notice: Arrangement is marked unverified (${song.sourceLabel})."
+                        }
+                        Text(warnText, color = palette.tunerWarn, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = {
+                                    val q = URLEncoder.encode("${song.title} ${song.artist} guitar chords", "UTF-8")
+                                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=$q")))
+                                },
+                                modifier = Modifier.weight(1f), contentPadding = PaddingValues(vertical = 6.dp)
+                            ) { Text("Find Chords", fontSize = 11.sp, color = palette.accentSecondary, fontWeight = FontWeight.Bold) }
+
+                            Button(
+                                onClick = {
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    val clipText = cm.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+                                    if (clipText.isBlank()) {
+                                        Toast.makeText(context, "Clipboard is empty. Copy a chord sheet first!", Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        val converted = SmartChordConverter.autoConvertIfNeeded(clipText)
+                                        val doc = ChordProParser.buildDocument(song.title, song.artist, song.musicalKey, capo, song.bpm, converted)
+                                        val check = ChordProParser.parse(doc, 0, 0)
+                                        onUpdateSongMeta(song.copy(
+                                            chordProContent = doc,
+                                            sourceLabel = "Auto-Converted Sheet",
+                                            verifiedArrangement = check.unknownChords.isEmpty() && check.uniqueChords.isNotEmpty(),
+                                            lastOpenedAt = System.currentTimeMillis()
+                                        ))
+                                        Toast.makeText(context, "Auto-converted ${check.uniqueChords.size} chords & saved offline!", Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = palette.accentPrimary, contentColor = palette.onAccent),
+                                modifier = Modifier.weight(1f), contentPadding = PaddingValues(vertical = 6.dp)
+                            ) { Text("Paste & Auto-Convert", fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                        }
+                    }
+                }
+            }
+
+            if (parsed.uniqueChords.isNotEmpty()) {
+                Text("Chords in this Song (Tap to inspect & play):", color = palette.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState()).padding(bottom = 12.dp)) {
+                    parsed.uniqueChords.forEach { chord ->
+                        val verified = ChordDictionary.getVoicings(chord).isNotEmpty()
+                        Surface(
+                            color = if (verified) palette.accentSoft else palette.tunerRed.copy(alpha = 0.16f),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, if (verified) palette.accentPrimary else palette.chordUnknown),
+                            modifier = Modifier.clickable { inspectedChord = chord }
+                        ) {
+                            Text(
+                                text = if (verified) chord else "$chord ?",
+                                color = if (verified) palette.chordHighlight else palette.chordUnknown,
+                                fontWeight = FontWeight.ExtraBold, fontSize = 14.sp,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            parsed.lines.forEach { line -> ChordSheetLineView(line, palette, fontScale) { inspectedChord = it } }
+            Spacer(Modifier.height(48.dp))
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize().background(palette.bgPrimary).padding(horizontal = 16.dp)) {
-        Spacer(Modifier.height(14.dp))
-        Text("Guitar Studio", color = palette.textPrimary, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
-        Spacer(Modifier.height(8.dp))
+    if (inspectedChord != null) {
+        ChordInspectorDialog(inspectedChord!!, palette, activeTuning, settings.leftHandedMode, settings.a4CalibrationHz, audioEngine) {
+            inspectedChord = null
+        }
+    }
+}
 
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
-            listOf("Tuner", "Chords", "Strum & Metro", "Scales", "Trainer").forEachIndexed { idx, label ->
-                FilterChip(selected = subTab == idx, onClick = { subTab = idx }, label = { Text(label, fontSize = 12.sp) })
+// ============================================================================
+// 15. SONG EDITOR SCREEN (Auto-Converts 2-Line Chords & ChordPro)
+// ============================================================================
+@Composable
+fun SongEditorScreen(existingSong: Song?, palette: StudioPalette, onCancel: () -> Unit, onSave: (Song) -> Unit) {
+    var title by remember { mutableStateOf(existingSong?.title ?: "") }
+    var artist by remember { mutableStateOf(existingSong?.artist ?: "") }
+    var album by remember { mutableStateOf(existingSong?.album ?: "") }
+    var genre by remember { mutableStateOf(existingSong?.genre ?: "") }
+    var key by remember { mutableStateOf(existingSong?.musicalKey ?: "C") }
+    var capo by remember { mutableStateOf((existingSong?.capo ?: 0).toString()) }
+    var bpm by remember { mutableStateOf((existingSong?.bpm ?: 100).toString()) }
+    var body by remember {
+        mutableStateOf(existingSong?.chordProContent ?: "Verse 1\n      C              G\nWrite or paste any chord sheet\n   Am           F\nIt auto-converts on Save!")
+    }
+    val context = LocalContext.current
+
+    Column(modifier = Modifier.fillMaxSize().background(palette.bgPrimary)) {
+        Surface(color = palette.bgSurface, border = BorderStroke(1.dp, palette.divider)) {
+            Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = onCancel) { Text("Cancel", color = palette.tunerRed, fontWeight = FontWeight.Bold) }
+                Text(if (existingSong == null) "New Song" else "Edit Song", color = palette.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
+                Button(
+                    onClick = {
+                        if (title.isBlank()) { Toast.makeText(context, "Please enter a song title.", Toast.LENGTH_SHORT).show(); return@Button }
+                        val cleanCapo = (capo.toIntOrNull() ?: 0).coerceIn(0, 11)
+                        val cleanBpm = (bpm.toIntOrNull() ?: 100).coerceIn(40, 240)
+                        val cleanKey = key.trim().ifEmpty { "C" }
+                        val autoConverted = SmartChordConverter.autoConvertIfNeeded(body)
+                        val doc = ChordProParser.buildDocument(title, artist.ifBlank { "Unknown Artist" }, cleanKey, cleanCapo, cleanBpm, autoConverted)
+                        val parsed = ChordProParser.parse(doc, 0, 0)
+                        onSave((existingSong ?: Song()).copy(
+                            title = title.trim(), artist = artist.ifBlank { "Unknown Artist" },
+                            album = album.trim(), genre = genre.trim(), musicalKey = cleanKey,
+                            capo = cleanCapo, bpm = cleanBpm, chordProContent = doc,
+                            sourceLabel = existingSong?.sourceLabel ?: "User / Auto-Converted",
+                            verifiedArrangement = parsed.unknownChords.isEmpty() && parsed.uniqueChords.isNotEmpty(),
+                            lastOpenedAt = System.currentTimeMillis()
+                        ))
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = palette.accentPrimary, contentColor = palette.onAccent)
+                ) { Text("Save", fontWeight = FontWeight.Bold) }
             }
         }
-        Spacer(Modifier.height(10.dp))
 
-        Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 28.dp)) {
-            when (subTab) {
-                0 -> {
-                    TunerGaugeCanvas(pitchReading, palette)
-                    Spacer(Modifier.height(12.dp))
-                    Button(
-                        onClick = {
-                            if (tunerActive) { audioEngine.stopTuner(); tunerActive = false; pitchReading = PitchReading() }
-                            else if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                                tunerActive = true
-                                audioEngine.startTuner(activeTuning, chromaticMode, settings.a4CalibrationHz, { pitchReading = it }, { tunerActive = false; Toast.makeText(context, it, Toast.LENGTH_LONG).show() })
-                            } else micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Button(
+                onClick = {
+                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    val clip = cm.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+                    if (clip.isBlank()) Toast.makeText(context, "Clipboard is empty.", Toast.LENGTH_SHORT).show()
+                    else { body = SmartChordConverter.autoConvertIfNeeded(clip); Toast.makeText(context, "Pasted & auto-converted!", Toast.LENGTH_SHORT).show() }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = palette.accentSecondary, contentColor = palette.onAccent),
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("Paste & Auto-Convert Clipboard", fontWeight = FontWeight.Bold) }
+
+            OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Song Title *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(value = artist, onValueChange = { artist = it }, label = { Text("Artist") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(value = album, onValueChange = { album = it }, label = { Text("Album") }, singleLine = true, modifier = Modifier.weight(1f))
+                OutlinedTextField(value = genre, onValueChange = { genre = it }, label = { Text("Genre") }, singleLine = true, modifier = Modifier.weight(1f))
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(value = key, onValueChange = { key = it }, label = { Text("Key") }, singleLine = true, modifier = Modifier.weight(1f))
+                OutlinedTextField(value = capo, onValueChange = { capo = it }, label = { Text("Capo") }, singleLine = true, modifier = Modifier.weight(1f))
+                OutlinedTextField(value = bpm, onValueChange = { bpm = it }, label = { Text("BPM") }, singleLine = true, modifier = Modifier.weight(1f))
+            }
+            Text("Quick Insert ChordPro Tag:", color = palette.textSecondary, fontSize = 12.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                listOf("[G]", "[C]", "[D]", "[Em]", "[Am]", "[F]", "[A]", "[E]", "[Verse 1]", "[Chorus]").forEach { tok ->
+                    OutlinedButton(onClick = { body = if (body.endsWith("\n") || body.isEmpty()) body + tok else "$body $tok" }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) {
+                        Text(tok, fontSize = 12.sp)
+                    }
+                }
+            }
+            OutlinedTextField(
+                value = body, onValueChange = { body = it },
+                label = { Text("Paste 2-line chords OR ChordPro here") },
+                textStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.sp),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 260.dp)
+            )
+        }
+    }
+}
+
+// ============================================================================
+// 16. ROOT SCAFFOLD & MAIN ACTIVITY
+// ============================================================================
+@Composable
+fun FretCraftRootApp(db: SongbookDatabase, audioEngine: GuitarAudioEngine) {
+    var settings by remember { mutableStateOf(db.loadSettings()) }
+    var songs by remember { mutableStateOf(db.getAllSongs()) }
+    var playlists by remember { mutableStateOf(db.getPlaylists()) }
+    var liveCatalogCount by remember { mutableLongStateOf(0L) }
+
+    var currentTab by remember { mutableIntStateOf(0) }
+    var studioSubTab by remember { mutableIntStateOf(0) }
+    var openedSong by remember { mutableStateOf<Song?>(null) }
+    var editingSong by remember { mutableStateOf<Song?>(null) }
+    var isCreatingNew by remember { mutableStateOf(false) }
+
+    val palette = remember(settings.darkTheme) { studioPalette(settings.darkTheme) }
+
+    fun refreshLibrary() {
+        songs = db.getAllSongs()
+        playlists = db.getPlaylists()
+    }
+
+    LaunchedEffect(Unit) { liveCatalogCount = CatalogClient.fetchLiveCatalogCount() }
+
+    val colorScheme = if (settings.darkTheme) {
+        darkColorScheme(primary = palette.accentPrimary, onPrimary = palette.onAccent, secondary = palette.accentSecondary, background = palette.bgPrimary, surface = palette.bgSurface, onBackground = palette.textPrimary, onSurface = palette.textPrimary)
+    } else {
+        lightColorScheme(primary = palette.accentPrimary, onPrimary = palette.onAccent, secondary = palette.accentSecondary, background = palette.bgPrimary, surface = palette.bgSurface, onBackground = palette.textPrimary, onSurface = palette.textPrimary)
+    }
+
+    MaterialTheme(colorScheme = colorScheme) {
+        Surface(color = palette.bgPrimary, modifier = Modifier.fillMaxSize()) {
+            when {
+                isCreatingNew || editingSong != null -> {
+                    SongEditorScreen(
+                        existingSong = editingSong, palette = palette,
+                        onCancel = { isCreatingNew = false; editingSong = null },
+                        onSave = { savedSong ->
+                            val savedId = db.saveSong(savedSong)
+                            refreshLibrary()
+                            isCreatingNew = false; editingSong = null
+                            openedSong = db.getSongById(savedId) ?: savedSong.copy(id = savedId)
+                        }
+                    )
+                }
+                openedSong != null -> {
+                    val active = openedSong!!
+                    SongReaderScreen(
+                        song = active, palette = palette, settings = settings, audioEngine = audioEngine,
+                        onBack = { openedSong = null; refreshLibrary() },
+                        onEdit = { editingSong = active },
+                        onToggleFav = {
+                            val fav = db.toggleFavorite(active.id)
+                            openedSong = active.copy(favorite = fav)
+                            refreshLibrary()
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = if (tunerActive) palette.tunerRed else palette.accentPrimary, contentColor = if (tunerActive) Color.White else palette.onAccent),
-                        shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth().height(50.dp)
-                    ) { Text(if (tunerActive) "Stop Microphone Tuner" else "Start Real-Time Mic Tuner", fontWeight = FontWeight.Bold) }
-
-                    Spacer(Modifier.height(10.dp))
-                    Card(colors = CardDefaults.cardColors(containerColor = palette.bgCard), border = BorderStroke(1.dp, palette.divider), shape = RoundedCornerShape(14.dp)) {
-                        Column(modifier = Modifier.padding(14.dp)) {
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                Text("Chromatic Mode (All 12 Notes)", color = palette.textPrimary, fontSize = 14.sp)
-                                Switch(checked = chromaticMode, onCheckedChange = {
-                                    chromaticMode = it
-                                    if (tunerActive) { audioEngine.stopTuner(); audioEngine.startTuner(activeTuning, it, settings.a4CalibrationHz, { r -> pitchReading = r }, {}) }
-                                })
-                            }
-                            Spacer(Modifier.height(6.dp))
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                Text("Tuning Preset", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                                TextButton(onClick = { showCustomTuningDialog = true }) { Text("Edit Custom", color = palette.accentSecondary, fontSize = 12.sp) }
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
-                                allTunings.forEachIndexed { idx, preset ->
-                                    FilterChip(selected = selectedTuningIdx == idx, onClick = {
-                                        selectedTuningIdx = idx
-                                        if (tunerActive) { audioEngine.stopTuner(); audioEngine.startTuner(preset, chromaticMode, settings.a4CalibrationHz, { r -> pitchReading = r }, {}) }
-                                    }, label = { Text(preset.name.substringBefore(" ("), fontSize = 12.sp) })
-                                }
-                            }
-                            Spacer(Modifier.height(10.dp))
-                            Text("Reference String Tones (Tap to pluck)", color = palette.textSecondary, fontSize = 12.sp)
-                            Spacer(Modifier.height(6.dp))
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                for (s in 0..5) {
-                                    val match = pitchReading.frequencyHz > 0.0 && pitchReading.matchedStringIndex == s
-                                    OutlinedButton(
-                                        onClick = { audioEngine.playStringTone(activeTuning.frequencyForString(s, settings.a4CalibrationHz), 1800, 0.62) },
-                                        border = BorderStroke(1.5.dp, if (match) palette.tunerGreen else palette.divider),
-                                        contentPadding = PaddingValues(vertical = 8.dp, horizontal = 2.dp), modifier = Modifier.weight(1f)
-                                    ) { Text(activeTuning.noteNames[s], color = if (match) palette.tunerGreen else palette.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                        onUpdateSongMeta = { updated ->
+                            db.saveSong(updated)
+                            openedSong = updated
+                            refreshLibrary()
+                        }
+                    )
+                }
+                else -> {
+                    Scaffold(
+                        containerColor = palette.bgPrimary,
+                        bottomBar = {
+                            NavigationBar(containerColor = palette.bgSurface) {
+                                listOf("Home" to "⌂", "Search" to "⌕", "My Songs" to "♫", "Studio" to "♪", "Settings" to "⚙").forEachIndexed { idx, (label, glyph) ->
+                                    NavigationBarItem(
+                                        selected = currentTab == idx,
+                                        onClick = { currentTab = idx },
+                                        icon = { Text(glyph, fontSize = 18.sp, fontWeight = FontWeight.Bold) },
+                                        label = { Text(label, fontSize = 11.sp, maxLines = 1) },
+                                        colors = NavigationBarItemDefaults.colors(selectedIconColor = palette.accentPrimary, selectedTextColor = palette.accentPrimary, unselectedIconColor = palette.textSecondary, unselectedTextColor = palette.textSecondary, indicatorColor = palette.accentSoft)
+                                    )
                                 }
                             }
                         }
-                    }
-                }
-
-                1 -> {
-                    Card(colors = CardDefaults.cardColors(containerColor = palette.bgCard), border = BorderStroke(1.dp, palette.divider), shape = RoundedCornerShape(16.dp)) {
-                        Column(modifier = Modifier.padding(14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                OutlinedTextField(value = customChordText, onValueChange = { customChordText = it }, label = { Text("Chord (D/F#, Cadd9, Fm7)") }, singleLine = true, modifier = Modifier.weight(1f))
-                                Button(onClick = { chordVoicingIdx = 0 }, colors = ButtonDefaults.buttonColors(containerColor = palette.accentPrimary, contentColor = palette.onAccent)) { Text("Load") }
-                            }
-                            Spacer(Modifier.height(8.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
-                                ChordDictionary.roots.forEach { r -> FilterChip(selected = chordRoot == r, onClick = { chordRoot = r; customChordText = r + chordQuality; chordVoicingIdx = 0 }, label = { Text(r, fontSize = 12.sp) }) }
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
-                                ChordDictionary.qualities.forEach { q -> FilterChip(selected = chordQuality == q, onClick = { chordQuality = q; customChordText = chordRoot + q; chordVoicingIdx = 0 }, label = { Text(if (q.isEmpty()) "Maj" else q, fontSize = 12.sp) }) }
-                            }
-                            val voicings = remember(customChordText) { ChordDictionary.getVoicings(customChordText) }
-                            Spacer(Modifier.height(10.dp))
-                            if (voicings.isEmpty()) {
-                                Text("No verified voicing found for \"$customChordText\".", color = palette.tunerWarn, fontSize = 13.sp, textAlign = TextAlign.Center)
-                            } else {
-                                val v = voicings[chordVoicingIdx.coerceIn(0, voicings.lastIndex)]
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                    OutlinedButton(onClick = { chordVoicingIdx = (chordVoicingIdx - 1 + voicings.size) % voicings.size }) { Text("<") }
-                                    Text("${v.chordName} • ${v.voicingLabel}", color = palette.textPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                                    OutlinedButton(onClick = { chordVoicingIdx = (chordVoicingIdx + 1) % voicings.size }) { Text(">") }
-                                }
-                                Spacer(Modifier.height(10.dp))
-                                FretboardDiagramCanvas(v, palette, settings.leftHandedMode, activeTuning, settings.a4CalibrationHz, audioEngine)
-                                Spacer(Modifier.height(12.dp))
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Button(onClick = { audioEngine.playVoicing(v, activeTuning, settings.a4CalibrationHz, StrumMode.DOWN) }, colors = ButtonDefaults.buttonColors(containerColor = palette.accentPrimary, contentColor = palette.onAccent), modifier = Modifier.weight(1f)) { Text("Downstroke", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
-                                    Button(onClick = { audioEngine.playVoicing(v, activeTuning, settings.a4CalibrationHz, StrumMode.UP) }, colors = ButtonDefaults.buttonColors(containerColor = palette.accentSecondary, contentColor = palette.onAccent), modifier = Modifier.weight(1f)) { Text("Upstroke", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
-                                    OutlinedButton(onClick = { audioEngine.playVoicing(v, activeTuning, settings.a4CalibrationHz, StrumMode.ARPEGGIO) }, modifier = Modifier.weight(1f)) { Text("Arpeggio", fontSize = 12.sp) }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                2 -> {
-                    Card(colors = CardDefaults.cardColors(containerColor = palette.bgCard), border = BorderStroke(1.dp, palette.divider), shape = RoundedCornerShape(16.dp)) {
-                        Column(modifier = Modifier.padding(14.dp)) {
-                            Text("Tempo: $bpm BPM", color = palette.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
-                            Slider(value = bpm.toFloat(), onValueChange = { bpm = it.roundToInt() }, valueRange = 40f..220f)
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedButton(onClick = {
-                                    val now = System.currentTimeMillis()
-                                    if (lastTapMs in (now - 2000)..(now - 180)) bpm = (60000L / (now - lastTapMs)).toInt().coerceIn(40, 220)
-                                    lastTapMs = now
-                                }, modifier = Modifier.weight(1f)) { Text("Tap Tempo") }
-                                Button(onClick = { strumPlaying = false; metronomePlaying = !metronomePlaying }, colors = ButtonDefaults.buttonColors(containerColor = if (metronomePlaying) palette.tunerRed else palette.accentSecondary, contentColor = Color.White), modifier = Modifier.weight(1f)) {
-                                    Text(if (metronomePlaying) "Stop Metro" else "Start Metronome")
-                                }
-                            }
-                            Spacer(Modifier.height(10.dp))
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                                for (b in 1..4) {
-                                    val lit = metronomePlaying && activeMetroBeat == b
-                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.size(40.dp).clip(CircleShape).background(if (lit) (if (b == 1) palette.accentPrimary else palette.tunerGreen) else palette.bgElevated)) {
-                                        Text("$b", color = if (lit) palette.onAccent else palette.textSecondary, fontWeight = FontWeight.Bold)
-                                    }
-                                }
-                            }
-                            HorizontalDivider(modifier = Modifier.padding(vertical = 14.dp), color = palette.divider)
-                            Text("Strumming Pattern Studio", color = palette.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                            Spacer(Modifier.height(6.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
-                                ScaleTheoryEngine.strumPresets.forEachIndexed { idx, p -> FilterChip(selected = strumIdx == idx, onClick = { strumIdx = idx }, label = { Text(p.name, fontSize = 12.sp) }) }
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
-                                listOf("G", "C", "D", "Em", "Am", "F").forEach { c -> FilterChip(selected = strumChord == c, onClick = { strumChord = c }, label = { Text("Chord: $c", fontSize = 12.sp) }) }
-                            }
-                            Spacer(Modifier.height(10.dp))
-                            val pat = ScaleTheoryEngine.strumPresets[strumIdx]
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                pat.steps.forEachIndexed { i, step ->
-                                    val active = strumPlaying && activeBeatStep == i
-                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(10.dp)).background(if (active) palette.accentPrimary else palette.bgElevated)) {
-                                        Text(when (step) { "D" -> "↓"; "U" -> "↑"; "X" -> "✕"; else -> "·" }, color = if (active) palette.onAccent else palette.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
-                                    }
-                                }
-                            }
-                            Spacer(Modifier.height(12.dp))
-                            Button(onClick = { metronomePlaying = false; strumPlaying = !strumPlaying }, colors = ButtonDefaults.buttonColors(containerColor = if (strumPlaying) palette.tunerRed else palette.accentPrimary, contentColor = if (strumPlaying) Color.White else palette.onAccent), modifier = Modifier.fillMaxWidth()) {
-                                Text(if (strumPlaying) "Stop Strum Pattern" else "Play Strumming Pattern ($strumChord)", fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    }
-                }
-
-                3 -> {
-                    Card(colors = CardDefaults.cardColors(containerColor = palette.bgCard), border = BorderStroke(1.dp, palette.divider), shape = RoundedCornerShape(16.dp)) {
-                        Column(modifier = Modifier.padding(14.dp)) {
-                            Text("Guitar Scales & Fretboard Theory", color = palette.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                            Spacer(Modifier.height(8.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
-                                ChordDictionary.roots.forEach { r -> FilterChip(selected = scaleRoot == r, onClick = { scaleRoot = r }, label = { Text(r, fontSize = 12.sp) }) }
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
-                                ScaleTheoryEngine.scales.keys.forEach { name -> FilterChip(selected = scaleName == name, onClick = { scaleName = name }, label = { Text(name, fontSize = 12.sp) }) }
-                            }
-                            val notes = remember(scaleRoot, scaleName) { ScaleTheoryEngine.getScaleNoteNames(scaleRoot, scaleName) }
-                            Spacer(Modifier.height(8.dp))
-                            StudioBadge("Scale Notes: ${notes.joinToString(" - ")}", palette.accentSoft, palette.accentPrimary)
-                            Spacer(Modifier.height(10.dp))
-                            NeckScaleCanvas(scaleRoot, scaleName, activeTuning, settings.a4CalibrationHz, palette, audioEngine)
-                        }
-                    }
-                }
-
-                4 -> {
-                    Card(colors = CardDefaults.cardColors(containerColor = palette.bgCard), border = BorderStroke(1.dp, palette.divider), shape = RoundedCornerShape(16.dp)) {
-                        Column(modifier = Modifier.padding(14.dp)) {
-                            Text("Chord Progression Trainer", color = palette.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                            Spacer(Modifier.height(8.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
-                                listOf("C", "G", "D", "A", "E", "F", "Am", "Em").forEach { r -> FilterChip(selected = progRoot == r, onClick = { progRoot = r }, label = { Text("Key: $r", fontSize = 12.sp) }) }
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
-                                ScaleTheoryEngine.progressions.forEach { p -> FilterChip(selected = progName == p, onClick = { progName = p }, label = { Text(p, fontSize = 12.sp) }) }
-                            }
-                            val chords = remember(progRoot, progName) { ScaleTheoryEngine.buildProgressionChords(progRoot, progName) }
-                            Spacer(Modifier.height(12.dp))
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                chords.forEachIndexed { idx, ch ->
-                                    val lit = progPlaying && activeProgIdx == idx
-                                    Card(
-                                        colors = CardDefaults.cardColors(containerColor = if (lit) palette.accentPrimary else palette.bgElevated),
-                                        modifier = Modifier.weight(1f).clickable {
-                                            ChordDictionary.getVoicings(ch).firstOrNull()?.let { audioEngine.playVoicing(it, activeTuning, settings.a4CalibrationHz, StrumMode.DOWN) }
-                                        }
-                                    ) { Text(ch, color = if (lit) palette.onAccent else palette.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(vertical = 18.dp)) }
-                                }
-                            }
-                            Spacer(Modifier.height(12.dp))
-                            Text("Tempo: $bpm BPM", color = palette.textSecondary, fontSize = 13.sp)
-                            Slider(value = bpm.toFloat(), onValueChange = { bpm = it.roundToInt() }, valueRange = 50f..180f)
-                            Button(onClick = { progPlaying = !progPlaying }, colors = ButtonDefaults.buttonColors(containerColor = if (progPlaying) palette.tunerRed else palette.accentPrimary, contentColor = if (progPlaying) Color.White else palette.onAccent), modifier = Modifier.fillMaxWidth()) {
-                                Text(if (progPlaying) "Stop Progression Loop" else "Play Progression Loop", fontWeight = FontWeight.Bold)
+                    ) { padding ->
+                        Box(modifier = Modifier.fillMaxSize().padding(padding)) {
+                            when (currentTab) {
+                                0 -> HomeDashboardScreen(palette, songs, liveCatalogCount, onOpenSong = { s -> db.touchLastOpened(s.id); openedSong = s }, onToggleFav = { s -> db.toggleFavorite(s.id); refreshLibrary() }, onNavigateTab = { tab, sub -> currentTab = tab; studioSubTab = sub }, onNewSong = { isCreatingNew = true })
+                                1 -> SearchCatalogScreen(palette, db, liveCatalogCount) { saved -> refreshLibrary(); openedSong = saved }
+                                2 -> LibraryScreen(palette, db, songs, playlists, onRefresh = { refreshLibrary() }, onOpenSong = { s -> db.touchLastOpened(s.id); openedSong = s }, onNewSong = { isCreatingNew = true })
+                                3 -> StudioScreen(palette, settings, studioSubTab, audioEngine) { updated -> settings = updated; db.saveSettings(updated) }
+                                4 -> SettingsScreen(palette, settings, db, songs.size, onUpdateSettings = { updated -> settings = updated; db.saveSettings(updated) }, onLibraryRestored = { refreshLibrary() })
                             }
                         }
                     }
@@ -3107,23 +3011,24 @@ fun StudioScreen(
             }
         }
     }
+}
 
-    if (showCustomTuningDialog) {
-        var notesText by remember { mutableStateOf(settings.customTuningNotes) }
-        var midiText by remember { mutableStateOf(settings.customTuningMidi) }
-        AlertDialog(
-            onDismissRequest = { showCustomTuningDialog = false },
-            title = { Text("Custom 6-String Tuning") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = notesText, onValueChange = { notesText = it }, label = { Text("6 Notes (Low->High)") })
-                    OutlinedTextField(value = midiText, onValueChange = { midiText = it }, label = { Text("6 MIDI Numbers (e.g. 40,45,50,55,59,64)") })
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { onUpdateSettings(settings.copy(customTuningNotes = notesText, customTuningMidi = midiText)); showCustomTuningDialog = false }) { Text("Save") }
-            },
-            dismissButton = { TextButton(onClick = { showCustomTuningDialog = false }) { Text("Cancel") } }
-        )
+class MainActivity : ComponentActivity() {
+    private lateinit var db: SongbookDatabase
+    private lateinit var audioEngine: GuitarAudioEngine
+
+    external fun nativeBanner(): String
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        db = SongbookDatabase(applicationContext)
+        audioEngine = GuitarAudioEngine()
+        setContent { FretCraftRootApp(db = db, audioEngine = audioEngine) }
+    }
+
+    override fun onDestroy() {
+        audioEngine.shutdown()
+        db.close()
+        super.onDestroy()
     }
 }
